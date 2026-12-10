@@ -166,7 +166,7 @@ await measure('transport/websocket-sequential-dispatch', count, async () => {
     url: 'ws://benchmark.invalid',
     reconnect: { enabled: false },
     // This workload measures dispatch throughput, not overflow. Keep the
-    // finite queue large enough for the deliberately synchronous fake burst;
+    // finite queue large enough for the synchronous fake burst;
     // the dedicated memory benchmark below measures the overflow boundary.
     maxPendingMessages: count,
     webSocketFactory: () => (socket = new FakeSocket()),

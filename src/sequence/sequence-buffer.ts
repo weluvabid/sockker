@@ -14,7 +14,7 @@ export interface SequenceBufferOptions {
  * Orders a stream of monotonically sequenced events and tracks the consumer's
  * committed position. Events remain buffered until explicitly committed.
  *
- * This class is intentionally transport- and persistence-agnostic.
+ * This class is transport- and persistence-agnostic.
  */
 export class SequenceBuffer<T> {
   readonly #events = new Map<number, SequencedEvent<T>>();
@@ -184,7 +184,7 @@ export class SequenceBuffer<T> {
 
   /**
    * Remove all accepted but uncommitted events.
-   * The committed cursor is intentionally preserved.
+   * The committed cursor is preserved.
    */
   clearBuffered(): void {
     this.#events.clear();

@@ -496,7 +496,7 @@ export class WebSocketClient<TMessage = unknown> {
       this.#notifyQueueChange();
       this.#reportError(new WebSocketQueueOverflowError(this.#maxPendingMessages));
       // Stop receiving from this connection. The event that exceeded capacity
-      // is deliberately not accepted; recovery must resume from the committed cursor.
+      // is not accepted; recovery must resume from the committed cursor.
       this.#socket?.close();
 
       return;
