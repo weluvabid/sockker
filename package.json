@@ -53,20 +53,20 @@
     "demo:build": "vite build --config sockker-work/examples/recovery-demo/vite.config.ts"
   },
   "devDependencies": {
-    "@eslint/js": "^9.35.0",
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.56.1",
-    "@types/node": "^24.3.0",
-    "eslint": "^9.35.0",
+    "@types/node": "^26.6.11",
+    "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.8",
     "fast-check": "^4.3.0",
-    "globals": "^16.4.0",
+    "globals": "^17.15.0",
     "prettier": "^3.6.2",
-    "tsup": "^8.5.0",
-    "typescript": "^5.9.2",
+    "tsup": "^9.0.0",
+    "typescript": "^7.0.2",
     "typescript-eslint": "^8.44.0",
-    "vitest": "^3.2.4",
+    "vitest": "^5.1.2",
     "ws": "^8.18.3",
-    "vite": "7.3.8"
+    "vite": "8.4.1"
   },
   "keywords": [
     "event-recovery",
