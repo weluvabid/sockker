@@ -346,10 +346,15 @@ Sockker complements a transport; it does not replace an application protocol or 
 
 ```bash
 pnpm install
-pnpm check
-pnpm build
+pnpm exec playwright install chromium firefox webkit
+pnpm hooks:install
+pnpm release:check
 pnpm bench
 ```
+
+The installed Git pre-commit hook runs `pnpm release:check`, covering unit tests, type checking, lint, formatting, the Chromium/Firefox/WebKit browser suite, and packed-package verification. Commits are blocked when any check fails. The commit-msg hook enforces Conventional Commits.
+
+Hooks are local Git configuration; install them once per clone with `pnpm hooks:install`.
 
 ## Browser integration tests
 

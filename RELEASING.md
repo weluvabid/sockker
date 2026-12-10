@@ -9,6 +9,24 @@
 
 The release workflow uses npm provenance and GitHub Actions OIDC. It does not use a long-lived npm token.
 
+## Local commit gates
+
+Install the repository hooks once in each clone:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium firefox webkit
+pnpm hooks:install
+```
+
+Every commit then runs `pnpm release:check` through the pre-commit hook. This includes unit tests, TypeScript checking, lint, formatting, all three browser engines, and package verification. The commit-msg hook enforces Conventional Commits.
+
+Run the same command manually before opening a pull request:
+
+```bash
+pnpm release:check
+```
+
 ## Prepare a release
 
 1. Update `version` in `package.json` and the matching importer metadata in `pnpm-lock.yaml` if pnpm changes it.

@@ -47,7 +47,8 @@
     "bench": "pnpm build && node ./bench/run.mjs",
     "prepack": "pnpm build",
     "pack:check": "node ./scripts/verify-package.mjs",
-    "release:check": "pnpm check && pnpm test:browser && pnpm pack:check"
+    "release:check": "pnpm check && pnpm test:browser && pnpm pack:check",
+    "hooks:install": "sh ./scripts/install-hooks.sh"
   },
   "devDependencies": {
     "@eslint/js": "^9.35.0",
