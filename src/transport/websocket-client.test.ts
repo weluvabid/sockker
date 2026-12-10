@@ -372,6 +372,7 @@ describe('WebSocketClient', () => {
       (error): error is WebSocketSendQueueAbortedError =>
         error instanceof WebSocketSendQueueAbortedError,
     );
+
     expect(aborted).toBeDefined();
     expect(aborted?.discardedMessages).toBe(2);
     expect(aborted?.discardedBytes).toBe(12);
@@ -409,12 +410,12 @@ describe('WebSocketClient', () => {
       client.send('queued');
       firstSocket.close();
 
-      expect(
-        errors.find((error) => error instanceof WebSocketSendQueueAbortedError),
-      ).toMatchObject({
-        discardedMessages: 1,
-        discardedBytes: 6,
-      });
+      expect(errors.find((error) => error instanceof WebSocketSendQueueAbortedError)).toMatchObject(
+        {
+          discardedMessages: 1,
+          discardedBytes: 6,
+        },
+      );
 
       await vi.advanceTimersByTimeAsync(5);
       secondSocket.open();

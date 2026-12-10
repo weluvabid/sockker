@@ -10,18 +10,18 @@ The package root (`sockker`) is the supported public entry point. The following 
 new SequenceBuffer<T>(options?: SequenceBufferOptions)
 ```
 
-| Member | Contract |
-|---|---|
-| `committedSequence` | Highest explicitly committed sequence. |
-| `nextSequence` | Next expected sequence; throws when sequence space is exhausted. |
-| `bufferedCount` | Number of retained uncommitted events. |
-| `capacity` | Maximum retained event count. |
-| `accept(event)` | Accepts a new event, identifies duplicates, or reports a full buffer. |
-| `peekNext()` | Returns the next contiguous event without removing it. |
-| `commit(sequence)` | Removes and commits exactly the next buffered sequence. |
-| `gap` | Earliest gap before the lowest buffered event. |
-| `missingRange(throughSequence)` | First missing contiguous range through an inclusive target. |
-| `clearBuffered()` | Removes uncommitted events while preserving the cursor. |
+| Member                          | Contract                                                              |
+| ------------------------------- | --------------------------------------------------------------------- |
+| `committedSequence`             | Highest explicitly committed sequence.                                |
+| `nextSequence`                  | Next expected sequence; throws when sequence space is exhausted.      |
+| `bufferedCount`                 | Number of retained uncommitted events.                                |
+| `capacity`                      | Maximum retained event count.                                         |
+| `accept(event)`                 | Accepts a new event, identifies duplicates, or reports a full buffer. |
+| `peekNext()`                    | Returns the next contiguous event without removing it.                |
+| `commit(sequence)`              | Removes and commits exactly the next buffered sequence.               |
+| `gap`                           | Earliest gap before the lowest buffered event.                        |
+| `missingRange(throughSequence)` | First missing contiguous range through an inclusive target.           |
+| `clearBuffered()`               | Removes uncommitted events while preserving the cursor.               |
 
 `SequenceBufferOptions`:
 
@@ -43,7 +43,7 @@ new SequenceBuffer<T>(options?: SequenceBufferOptions)
 ### `RecoveryCoordinator<T>`
 
 ```ts
-new RecoveryCoordinator<T>(buffer, options)
+new RecoveryCoordinator<T>(buffer, options);
 ```
 
 `RecoveryCoordinatorOptions<T>`:
@@ -107,7 +107,7 @@ Storage types and errors: `Checkpoint`, `CheckpointConflictError`, `CheckpointCo
 ### `WebSocketClient<TMessage>`
 
 ```ts
-new WebSocketClient<TMessage>(options)
+new WebSocketClient<TMessage>(options);
 ```
 
 Core methods:

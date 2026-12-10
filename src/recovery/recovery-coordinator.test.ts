@@ -254,6 +254,7 @@ describe('RecoveryCoordinator', () => {
 
   it('merges out-of-order replay with live events arriving during recovery', async () => {
     const buffer = new SequenceBuffer<string>();
+
     buffer.accept({ sequence: 4, payload: 'live-four' });
 
     let resolveSecondReplay!: (value: {
@@ -293,12 +294,14 @@ describe('RecoveryCoordinator', () => {
     expect(coordinator.status).toEqual({ state: 'completed', throughSequence: 4 });
 
     const delivered: string[] = [];
+
     while (buffer.peekNext()) {
       const next = buffer.peekNext();
 
       if (!next) {
         break;
       }
+
       delivered.push(next.payload);
       buffer.commit(next.sequence);
     }
@@ -308,6 +311,7 @@ describe('RecoveryCoordinator', () => {
 
   it('keeps live events accepted when recovery is aborted and a late replay arrives', async () => {
     const buffer = new SequenceBuffer<string>();
+
     buffer.accept({ sequence: 2, payload: 'two' });
 
     let resolveReplay!: (value: {

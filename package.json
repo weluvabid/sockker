@@ -11,6 +11,8 @@
   "packageManager": "pnpm@12.27.0",
   "files": [
     "dist",
+    "docs",
+    "bench/README.md",
     "README.md",
     "LICENSE"
   ],
@@ -19,9 +21,14 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     }
   },
   "scripts": {
@@ -37,7 +44,10 @@
     "clean": "node -e \"import('node:fs').then(({ rmSync }) => rmSync('dist', { recursive: true, force: true }))\"",
     "test:browser": "pnpm build && playwright test",
     "test:browser:install": "playwright install chromium firefox webkit",
-    "bench": "pnpm build && node ./bench/run.mjs"
+    "bench": "pnpm build && node ./bench/run.mjs",
+    "prepack": "pnpm build",
+    "pack:check": "node ./scripts/verify-package.mjs",
+    "release:check": "pnpm check && pnpm test:browser && pnpm pack:check"
   },
   "devDependencies": {
     "@eslint/js": "^9.35.0",
@@ -53,5 +63,18 @@
     "vitest": "^3.2.4",
     "@playwright/test": "^1.56.1",
     "ws": "^8.18.3"
+  },
+  "keywords": [
+    "event-recovery",
+    "event-stream",
+    "sequence-buffer",
+    "websocket",
+    "replay",
+    "checkpoint",
+    "real-time",
+    "typescript"
+  ],
+  "publishConfig": {
+    "access": "public"
   }
 }

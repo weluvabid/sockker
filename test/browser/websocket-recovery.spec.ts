@@ -301,6 +301,7 @@ test('serializes concurrent checkpoint commits from separate browser tabs', asyn
         tab.evaluate(async () => {
           try {
             await window.sockkerContention?.commit();
+
             return 'committed';
           } catch (error) {
             return error instanceof Error ? error.name : 'unknown';
@@ -313,8 +314,11 @@ test('serializes concurrent checkpoint commits from separate browser tabs', asyn
     expect(outcomes.filter((outcome) => outcome === 'CheckpointConflictError')).toHaveLength(1);
 
     const localSequences = await Promise.all(
-      [firstPage, secondPage].map((tab) => tab.evaluate(() => window.sockkerContention?.sequence())),
+      [firstPage, secondPage].map((tab) =>
+        tab.evaluate(() => window.sockkerContention?.sequence()),
+      ),
     );
+
     expect(localSequences.sort()).toEqual([0, 1]);
 
     const staleBufferSequences = await Promise.all(
@@ -322,6 +326,7 @@ test('serializes concurrent checkpoint commits from separate browser tabs', asyn
         tab.evaluate(() => window.sockkerContention?.bufferSequence()),
       ),
     );
+
     expect(staleBufferSequences).toEqual([0, 0]);
 
     await Promise.all([
@@ -352,12 +357,14 @@ test('serializes concurrent checkpoint commits from separate browser tabs', asyn
 
       return buffer.committedSequence;
     }, persistedSequence);
+
     expect(refreshedBufferSequence).toBe(1);
 
     await firstPage.evaluate(
       (name) =>
         new Promise<void>((resolve, reject) => {
           const deletion = indexedDB.deleteDatabase(name);
+
           deletion.addEventListener('success', () => resolve(), { once: true });
           deletion.addEventListener('error', () => reject(deletion.error), { once: true });
         }),

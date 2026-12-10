@@ -62,6 +62,49 @@ async function applyOrderUpdate(update: OrderUpdated): Promise<void> {
 }
 ```
 
+## Batch UI updates
+
+`WebSocketClient` dispatches messages sequentially and awaits asynchronous consumers. Keep per-event processing focused on accepting, applying and committing the event. Coalesce expensive presentation work separately instead of awaiting a full UI render for every message.
+
+```ts
+let renderScheduled = false;
+const dirtyOrderIds = new Set<string>();
+
+function scheduleOrderRender(orderId: string): void {
+  dirtyOrderIds.add(orderId);
+
+  if (renderScheduled) return;
+  renderScheduled = true;
+
+  requestAnimationFrame(() => {
+    renderScheduled = false;
+    renderOrders([...dirtyOrderIds]);
+    dirtyOrderIds.clear();
+  });
+}
+
+function receive(event: SequencedEvent<OrderUpdated>): void {
+  const accepted = events.accept(event);
+
+  if (accepted.status !== 'accepted' && accepted.status !== 'duplicate') {
+    throw new Error('Event buffer is full');
+  }
+
+  while (true) {
+    const next = events.peekNext();
+    if (!next) break;
+
+    applyOrderUpdateToModel(next.payload);
+    events.commit(next.sequence);
+    scheduleOrderRender(next.payload.orderId);
+  }
+}
+```
+
+`applyOrderUpdateToModel` updates the application's in-memory model; `renderOrders` performs the batched presentation update. The sequence cursor advances only after the model update succeeds. For asynchronous persistence, use an application-owned bounded batcher and advance checkpoints only after the corresponding durable operation succeeds.
+
+The inbound queue is bounded by `maxPendingMessages`, including the active consumer. Keep consumer work bounded and avoid creating an unbounded application-side queue. Queue metrics are available through `onQueueChange`.
+
 ## Recover missing events
 
 Provide a replay function for the event source. Recovery fills gaps in the sequence buffer; the application still processes and commits each event.
@@ -76,10 +119,9 @@ const events = new SequenceBuffer<OrderUpdated>({
 
 const recovery = new RecoveryCoordinator(events, {
   replay: async ({ fromSequence, throughSequence, signal }) => {
-    const response = await fetch(
-      `/events?from=${fromSequence}&through=${throughSequence}`,
-      { signal },
-    );
+    const response = await fetch(`/events?from=${fromSequence}&through=${throughSequence}`, {
+      signal,
+    });
 
     if (!response.ok) {
       throw new Error(`Replay failed: ${response.status}`);
@@ -102,10 +144,7 @@ Replay responses contain an `events` array and a `complete` flag. Events may arr
 ```ts
 import { CheckpointManager, IndexedDBCheckpointStore } from 'sockker';
 
-const checkpoints = new CheckpointManager(
-  new IndexedDBCheckpointStore(),
-  'orders:account-42',
-);
+const checkpoints = new CheckpointManager(new IndexedDBCheckpointStore(), 'orders:account-42');
 
 const initialSequence = await checkpoints.initialize();
 
