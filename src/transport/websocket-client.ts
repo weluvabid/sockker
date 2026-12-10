@@ -196,10 +196,10 @@ export class WebSocketClient<TMessage = unknown> {
       throw new RangeError('maxPendingMessages must be a positive safe integer');
     }
 
-    this.#setTimeout = options.setTimeout ?? setTimeout;
-    this.#clearTimeout = options.clearTimeout ?? clearTimeout;
-    this.#setInterval = options.setInterval ?? setInterval;
-    this.#clearInterval = options.clearInterval ?? clearInterval;
+    this.#setTimeout = options.setTimeout ?? globalThis.setTimeout.bind(globalThis);
+    this.#clearTimeout = options.clearTimeout ?? globalThis.clearTimeout.bind(globalThis);
+    this.#setInterval = options.setInterval ?? globalThis.setInterval.bind(globalThis);
+    this.#clearInterval = options.clearInterval ?? globalThis.clearInterval.bind(globalThis);
   }
 
   get state(): ConnectionState {

@@ -34,7 +34,9 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "pnpm test && pnpm typecheck && pnpm lint && pnpm format:check",
-    "clean": "node -e \"import('node:fs').then(({ rmSync }) => rmSync('dist', { recursive: true, force: true }))\""
+    "clean": "node -e \"import('node:fs').then(({ rmSync }) => rmSync('dist', { recursive: true, force: true }))\"",
+    "test:browser": "pnpm build && playwright test",
+    "test:browser:install": "playwright install chromium firefox webkit"
   },
   "devDependencies": {
     "@eslint/js": "^9.35.0",
@@ -47,6 +49,8 @@
     "tsup": "^8.5.0",
     "typescript": "^5.9.2",
     "typescript-eslint": "^8.44.0",
-    "vitest": "^3.2.4"
+    "vitest": "^3.2.4",
+    "@playwright/test": "^1.56.1",
+    "ws": "^8.18.3"
   }
 }

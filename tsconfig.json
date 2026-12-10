@@ -17,6 +17,12 @@
     "noFallthroughCasesInSwitch": true,
     "noPropertyAccessFromIndexSignature": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts", "tsup.config.ts"],
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "vitest.config.ts",
+    "tsup.config.ts",
+    "playwright.config.ts"
+  ],
   "exclude": ["node_modules", "dist", "coverage"]
 }
