@@ -59,6 +59,10 @@ test('reconnects after a real network close and resumes message delivery', async
       },
       onMessage: (message) => {
         received.push(message.value);
+
+        if (message.value === 1) {
+          client.send(JSON.stringify({ type: 'ack', value: 1 }));
+        }
       },
     });
 

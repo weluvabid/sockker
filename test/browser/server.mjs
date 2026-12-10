@@ -85,7 +85,21 @@ websocketServer.on('connection', (websocket, request) => {
     websocket.send(JSON.stringify({ value: count }));
 
     if (count === 1) {
-      setTimeout(() => websocket.terminate(), 50);
+      // Close only after the browser has received and acknowledged the first
+      // message. This makes the reconnect boundary deterministic across engines.
+      websocket.on('message', (data) => {
+        let message;
+
+        try {
+          message = JSON.parse(data.toString());
+        } catch {
+          return;
+        }
+
+        if (message.type === 'ack' && message.value === 1) {
+          websocket.terminate();
+        }
+      });
     }
   } else if (scenario === 'overflow') {
     websocket.send(JSON.stringify({ value: 1 }));
