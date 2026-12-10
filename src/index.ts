@@ -42,5 +42,10 @@ export type {
   WebSocketClientOptions,
   WebSocketFactory,
   WebSocketLike,
+  MessageQueueStats,
 } from './transport/index.js';
-export { WebSocketClientClosedError, WebSocketNotConnectedError } from './transport/index.js';
+export {
+  WebSocketClientClosedError,
+  WebSocketNotConnectedError,
+  WebSocketQueueOverflowError,
+} from './transport/index.js';

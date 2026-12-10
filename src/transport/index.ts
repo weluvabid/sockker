@@ -7,5 +7,10 @@ export type {
   WebSocketClientOptions,
   WebSocketFactory,
   WebSocketLike,
+  MessageQueueStats,
 } from './types.js';
-export { WebSocketClientClosedError, WebSocketNotConnectedError } from './types.js';
+export {
+  WebSocketClientClosedError,
+  WebSocketNotConnectedError,
+  WebSocketQueueOverflowError,
+} from './types.js';

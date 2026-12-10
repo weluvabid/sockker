@@ -10,6 +10,7 @@ Lightweight event recovery for real-time applications.
 - Replay coordination with retries and cancellation.
 - Durable checkpoints with memory and IndexedDB adapters.
 - WebSocket lifecycle management, reconnects and subscription restoration.
+- Bounded inbound message dispatch with sequential async consumers and queue-pressure metrics.
 
 ## Development
 

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { WebSocketClient } from './websocket-client.js';
+import { WebSocketQueueOverflowError } from './types.js';
 import type { WebSocketLike } from './types.js';
 
 class FakeSocket implements WebSocketLike {
@@ -89,6 +90,7 @@ describe('WebSocketClient', () => {
     await client.connect();
     socket.open();
     socket.message({ value: 42 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(onMessage).toHaveBeenCalledWith({ value: 42 });
     expect(listener).toHaveBeenCalledWith({ value: 42 });
@@ -114,9 +116,83 @@ describe('WebSocketClient', () => {
     await client.connect();
     socket.open();
     socket.message({ topic: 'orders' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(orders).toHaveBeenCalledTimes(1);
     expect(users).not.toHaveBeenCalled();
+    client.close();
+  });
+
+  it('serializes asynchronous consumers and reports bounded queue pressure', async () => {
+    const socket = new FakeSocket();
+    const order: number[] = [];
+    const snapshots: Array<{
+      pending: number;
+      capacity: number;
+      highWaterMark: number;
+      overflowCount: number;
+    }> = [];
+    let releaseFirst: (() => void) | undefined;
+    const first = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const client = new WebSocketClient<number>({
+      url: 'wss://example.test',
+      webSocketFactory: () => socket,
+      reconnect: { enabled: false },
+      maxPendingMessages: 3,
+      onQueueChange: (stats) => snapshots.push(stats),
+      onMessage: async (message) => {
+        order.push(message);
+
+        if (message === 1) {
+          await first;
+        }
+      },
+    });
+
+    await client.connect();
+    socket.open();
+    socket.message(1);
+    await Promise.resolve();
+    socket.message(2);
+    socket.message(3);
+    expect(order).toEqual([1]);
+    expect(snapshots.at(-1)?.pending).toBe(2);
+
+    releaseFirst?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual([1, 2, 3]);
+    expect(snapshots.at(-1)?.pending).toBe(0);
+    expect(snapshots.some((stats) => stats.highWaterMark === 2)).toBe(true);
+    client.close();
+  });
+
+  it('closes the connection and reports overflow instead of silently dropping queued events', async () => {
+    const socket = new FakeSocket();
+    const errors: Error[] = [];
+    let release: (() => void) | undefined;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const client = new WebSocketClient<number>({
+      url: 'wss://example.test',
+      webSocketFactory: () => socket,
+      reconnect: { enabled: false },
+      maxPendingMessages: 1,
+      onError: (error) => errors.push(error),
+      onMessage: async () => blocked,
+    });
+
+    await client.connect();
+    socket.open();
+    socket.message(1);
+    await Promise.resolve();
+    socket.message(2);
+
+    expect(errors[0]).toBeInstanceOf(WebSocketQueueOverflowError);
+    expect(socket.closed).toBe(true);
+    release?.();
     client.close();
   });
 
@@ -129,7 +205,9 @@ describe('WebSocketClient', () => {
       const factory = vi.fn(() => {
         const socket = sockets[socketIndex++];
 
-        if (!socket) {throw new Error('Unexpected socket creation');}
+        if (!socket) {
+          throw new Error('Unexpected socket creation');
+        }
 
         return socket;
       });
@@ -145,7 +223,9 @@ describe('WebSocketClient', () => {
 
       const firstSocket = sockets[0];
 
-      if (!firstSocket) {throw new Error('Expected first fake socket');}
+      if (!firstSocket) {
+        throw new Error('Expected first fake socket');
+      }
 
       await client.connect();
       firstSocket.open();
@@ -239,6 +319,7 @@ describe('WebSocketClient', () => {
     socket.open();
     socket.message({ kind: 'pong' });
     socket.message({ kind: 'event' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(onMessage).toHaveBeenCalledTimes(1);
     expect(onMessage).toHaveBeenCalledWith({ kind: 'event' });

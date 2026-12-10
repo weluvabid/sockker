@@ -2,14 +2,17 @@ import type {
   ConnectionState,
   HeartbeatOptions,
   ReconnectOptions,
-  SubscriptionOptions,
   WebSocketClientOptions,
   WebSocketLike,
+  MessageQueueStats,
 } from './types.js';
-import { WebSocketClientClosedError, WebSocketNotConnectedError } from './types.js';
+import {
+  WebSocketClientClosedError,
+  WebSocketNotConnectedError,
+  WebSocketQueueOverflowError,
+} from './types.js';
 
 const OPEN = 1;
-const CONNECTING = 0;
 
 function defaultFactory(url: string, protocols?: string | string[]): WebSocketLike {
   if (typeof WebSocket === 'undefined') {
@@ -36,8 +39,10 @@ function validateReconnect(options: ReconnectOptions = {}) {
     throw new RangeError('maxDelayMs must be finite and >= initialDelayMs');
   }
 
-  if (!(maxAttempts === Number.POSITIVE_INFINITY ||
-    (Number.isSafeInteger(maxAttempts) && maxAttempts >= 0))) {
+  if (!(
+    maxAttempts === Number.POSITIVE_INFINITY ||
+    (Number.isSafeInteger(maxAttempts) && maxAttempts >= 0)
+  )) {
     throw new RangeError('maxAttempts must be a non-negative safe integer or Infinity');
   }
 
@@ -51,7 +56,9 @@ function validateReconnect(options: ReconnectOptions = {}) {
 }
 
 function validateHeartbeat<T>(heartbeat: HeartbeatOptions<T> | undefined) {
-  if (!heartbeat) {return;}
+  if (!heartbeat) {
+    return;
+  }
 
   if (!Number.isFinite(heartbeat.intervalMs) || heartbeat.intervalMs <= 0) {
     throw new RangeError('heartbeat.intervalMs must be a positive finite number');
@@ -65,7 +72,7 @@ function validateHeartbeat<T>(heartbeat: HeartbeatOptions<T> | undefined) {
 interface Subscription {
   readonly topic: string;
   readonly payload: unknown;
-  readonly listener: (message: unknown) => void;
+  readonly listener: (message: unknown) => void | Promise<void>;
 }
 
 /**
@@ -83,6 +90,12 @@ export class WebSocketClient<TMessage = unknown> {
   readonly #clearTimeout: typeof clearTimeout;
   readonly #setInterval: typeof setInterval;
   readonly #clearInterval: typeof clearInterval;
+  readonly #maxPendingMessages: number;
+  readonly #pendingMessages: Array<{ readonly message: TMessage }> = [];
+  #drainingMessages = false;
+  #activeMessages = 0;
+  #queueHighWaterMark = 0;
+  #queueOverflowCount = 0;
 
   #socket: WebSocketLike | undefined;
   #state: ConnectionState = 'idle';
@@ -99,6 +112,12 @@ export class WebSocketClient<TMessage = unknown> {
     this.#options = options;
     this.#reconnect = validateReconnect(options.reconnect);
     validateHeartbeat(options.heartbeat);
+    this.#maxPendingMessages = options.maxPendingMessages ?? 1_024;
+
+    if (!Number.isSafeInteger(this.#maxPendingMessages) || this.#maxPendingMessages <= 0) {
+      throw new RangeError('maxPendingMessages must be a positive safe integer');
+    }
+
     this.#setTimeout = options.setTimeout ?? setTimeout;
     this.#clearTimeout = options.clearTimeout ?? clearTimeout;
     this.#setInterval = options.setInterval ?? setInterval;
@@ -114,16 +133,22 @@ export class WebSocketClient<TMessage = unknown> {
   }
 
   async connect(): Promise<void> {
-    if (this.#closed) {throw new WebSocketClientClosedError();}
+    if (this.#closed) {
+      throw new WebSocketClientClosedError();
+    }
 
-    if (this.#state === 'connecting' || this.#state === 'connected') {return;}
+    if (this.#state === 'connecting' || this.#state === 'connected') {
+      return;
+    }
 
     this.#clearReconnectTimer();
     await this.#open(++this.#generation);
   }
 
   send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
-    if (this.#closed) {throw new WebSocketClientClosedError();}
+    if (this.#closed) {
+      throw new WebSocketClientClosedError();
+    }
 
     if (!this.#socket || this.#socket.readyState !== OPEN) {
       throw new WebSocketNotConnectedError();
@@ -134,46 +159,60 @@ export class WebSocketClient<TMessage = unknown> {
 
   subscribe(
     topic: string,
-    listener: (message: TMessage) => void,
+    listener: (message: TMessage) => void | Promise<void>,
     payload?: unknown,
   ): () => void {
-    if (this.#closed) {throw new WebSocketClientClosedError();}
+    if (this.#closed) {
+      throw new WebSocketClientClosedError();
+    }
 
-    if (!topic.trim()) {throw new TypeError('topic must be a non-empty string');}
+    if (!topic.trim()) {
+      throw new TypeError('topic must be a non-empty string');
+    }
 
     const subscription: Subscription = {
       topic,
       payload,
-      listener: listener as (message: unknown) => void,
+      listener: listener as (message: unknown) => void | Promise<void>,
     };
     const listeners = this.#subscriptions.get(topic) ?? new Set<Subscription>();
 
     listeners.add(subscription);
     this.#subscriptions.set(topic, listeners);
 
-    if (this.#state === 'connected') {this.#sendSubscribe(subscription);}
+    if (this.#state === 'connected') {
+      this.#sendSubscribe(subscription);
+    }
 
     return () => {
       const current = this.#subscriptions.get(topic);
 
-      if (!current?.delete(subscription)) {return;}
+      if (!current?.delete(subscription)) {
+        return;
+      }
 
       if (current.size === 0) {
         this.#subscriptions.delete(topic);
         const frame = this.#options.subscriptions?.encodeUnsubscribe?.(topic);
 
-        if (frame && this.#state === 'connected') {this.send(frame);}
+        if (frame && this.#state === 'connected') {
+          this.send(frame);
+        }
       }
     };
   }
 
   close(code?: number, reason?: string): void {
-    if (this.#closed) {return;}
+    if (this.#closed) {
+      return;
+    }
 
     this.#closed = true;
     this.#generation += 1;
     this.#clearReconnectTimer();
     this.#stopHeartbeat();
+    this.#pendingMessages.length = 0;
+    this.#notifyQueueChange();
     const socket = this.#socket;
 
     this.#socket = undefined;
@@ -182,20 +221,25 @@ export class WebSocketClient<TMessage = unknown> {
   }
 
   async #open(generation: number): Promise<void> {
-    if (this.#closed || generation !== this.#generation) {return;}
+    if (this.#closed || generation !== this.#generation) {
+      return;
+    }
 
     this.#setState('connecting');
 
     try {
       await this.#options.beforeConnect?.();
 
-      if (this.#closed || generation !== this.#generation) {return;}
+      if (this.#closed || generation !== this.#generation) {
+        return;
+      }
 
-      const url = typeof this.#options.url === 'function'
-        ? await this.#options.url()
-        : this.#options.url;
+      const url =
+        typeof this.#options.url === 'function' ? await this.#options.url() : this.#options.url;
 
-      if (this.#closed || generation !== this.#generation) {return;}
+      if (this.#closed || generation !== this.#generation) {
+        return;
+      }
 
       const factory = this.#options.webSocketFactory ?? defaultFactory;
       const socket = factory(url, this.#options.protocols);
@@ -203,7 +247,9 @@ export class WebSocketClient<TMessage = unknown> {
       this.#socket = socket;
 
       socket.onopen = () => {
-        if (!this.#isCurrent(socket, generation)) {return;}
+        if (!this.#isCurrent(socket, generation)) {
+          return;
+        }
 
         this.#attempt = 0;
         this.#setState('connected');
@@ -213,37 +259,49 @@ export class WebSocketClient<TMessage = unknown> {
         const reconnected = this.#hasConnected;
 
         this.#hasConnected = true;
-        void Promise.resolve(this.#options.onConnected?.({ reconnected })).catch((cause: unknown) => {
-          this.#options.onError?.(asError(cause));
-        });
+        void Promise.resolve(this.#options.onConnected?.({ reconnected })).catch(
+          (cause: unknown) => {
+            this.#reportError(cause);
+          },
+        );
       };
 
       socket.onmessage = (event) => {
-        if (!this.#isCurrent(socket, generation)) {return;}
+        if (!this.#isCurrent(socket, generation)) {
+          return;
+        }
 
         this.#handleMessage(event.data);
       };
 
       socket.onerror = (event) => {
-        if (!this.#isCurrent(socket, generation)) {return;}
+        if (!this.#isCurrent(socket, generation)) {
+          return;
+        }
 
-        this.#options.onError?.(new Error(`WebSocket error: ${event.type}`));
+        this.#reportError(new Error(`WebSocket error: ${event.type}`));
       };
 
       socket.onclose = () => {
-        if (!this.#isCurrent(socket, generation)) {return;}
+        if (!this.#isCurrent(socket, generation)) {
+          return;
+        }
 
         this.#socket = undefined;
         this.#stopHeartbeat();
 
-        if (this.#closed) {return;}
+        if (this.#closed) {
+          return;
+        }
 
         this.#scheduleReconnect();
       };
     } catch (cause) {
-      if (generation !== this.#generation || this.#closed) {return;}
+      if (generation !== this.#generation || this.#closed) {
+        return;
+      }
 
-      this.#options.onError?.(asError(cause));
+      this.#reportError(cause);
       this.#scheduleReconnect();
     }
   }
@@ -254,9 +312,9 @@ export class WebSocketClient<TMessage = unknown> {
     try {
       message = this.#options.subscriptions?.decodeMessage
         ? this.#options.subscriptions.decodeMessage(data)
-        : data as TMessage;
+        : (data as TMessage);
     } catch (cause) {
-      this.#options.onError?.(asError(cause));
+      this.#reportError(cause);
 
       return;
     }
@@ -274,25 +332,121 @@ export class WebSocketClient<TMessage = unknown> {
       return;
     }
 
-    this.#options.onMessage?.(message);
+    if (this.#pendingMessages.length + this.#activeMessages >= this.#maxPendingMessages) {
+      this.#queueOverflowCount += 1;
+      this.#notifyQueueChange();
+      this.#reportError(new WebSocketQueueOverflowError(this.#maxPendingMessages));
+      // Stop receiving from this connection. The event that exceeded capacity
+      // is deliberately not accepted; recovery must resume from the committed cursor.
+      this.#socket?.close();
 
-    for (const [topic, listeners] of this.#subscriptions) {
-      if (
-        this.#options.subscriptions?.matchesMessage &&
-        !this.#options.subscriptions.matchesMessage(message, topic)
-      ) {
-        continue;
-      }
+      return;
+    }
 
-      for (const subscription of listeners) {
-        subscription.listener(message);
+    this.#pendingMessages.push({ message });
+    this.#queueHighWaterMark = Math.max(this.#queueHighWaterMark, this.#pendingMessages.length);
+    this.#notifyQueueChange();
+    this.#scheduleMessageDrain();
+  }
+
+  #scheduleMessageDrain(): void {
+    if (this.#drainingMessages) {
+      return;
+    }
+
+    this.#drainingMessages = true;
+    queueMicrotask(() => {
+      void this.#drainMessages().catch((cause: unknown) => {
+        this.#reportError(cause);
+      });
+    });
+  }
+
+  async #drainMessages(): Promise<void> {
+    try {
+      while (this.#pendingMessages.length > 0 && !this.#closed) {
+        const entry = this.#pendingMessages.shift();
+
+        if (!entry) {
+          continue;
+        }
+
+        this.#activeMessages = 1;
+        this.#notifyQueueChange();
+        const { message } = entry;
+
+        try {
+          try {
+            await this.#options.onMessage?.(message);
+          } catch (cause) {
+            this.#reportError(cause);
+          }
+
+          for (const [topic, listeners] of this.#subscriptions) {
+            try {
+              if (
+                this.#options.subscriptions?.matchesMessage &&
+                !this.#options.subscriptions.matchesMessage(message, topic)
+              ) {
+                continue;
+              }
+            } catch (cause) {
+              this.#reportError(cause);
+              continue;
+            }
+
+            for (const subscription of [...listeners]) {
+              try {
+                await subscription.listener(message);
+              } catch (cause) {
+                this.#reportError(cause);
+              }
+            }
+          }
+        } finally {
+          this.#activeMessages = 0;
+          this.#notifyQueueChange();
+        }
       }
+    } finally {
+      this.#drainingMessages = false;
+
+      if (this.#pendingMessages.length > 0 && !this.#closed) {
+        this.#scheduleMessageDrain();
+      }
+    }
+  }
+
+  #reportError(cause: unknown): void {
+    try {
+      this.#options.onError?.(asError(cause));
+    } catch {
+      // Error reporting must not destabilize transport lifecycle callbacks.
+    }
+  }
+
+  #notifyQueueChange(): void {
+    const stats: MessageQueueStats = {
+      // `pending` describes messages waiting to be dispatched. Capacity
+      // enforcement separately includes the message currently in-flight.
+      pending: this.#pendingMessages.length,
+      capacity: this.#maxPendingMessages,
+      highWaterMark: this.#queueHighWaterMark,
+      overflowCount: this.#queueOverflowCount,
+    };
+
+    try {
+      this.#options.onQueueChange?.(stats);
+    } catch (cause) {
+      this.#reportError(cause);
     }
   }
 
   #restoreSubscriptions(): void {
     for (const listeners of this.#subscriptions.values()) {
-      for (const subscription of listeners) {this.#sendSubscribe(subscription);}
+      for (const subscription of listeners) {
+        this.#sendSubscribe(subscription);
+      }
     }
   }
 
@@ -300,7 +454,9 @@ export class WebSocketClient<TMessage = unknown> {
     const encode = this.#options.subscriptions?.encodeSubscribe;
 
     if (!encode) {
-      this.#options.onError?.(new Error('subscriptions.encodeSubscribe is required to send subscriptions'));
+      this.#reportError(
+        new Error('subscriptions.encodeSubscribe is required to send subscriptions'),
+      );
 
       return;
     }
@@ -312,24 +468,30 @@ export class WebSocketClient<TMessage = unknown> {
     this.#stopHeartbeat();
     const heartbeat = this.#options.heartbeat;
 
-    if (!heartbeat) {return;}
+    if (!heartbeat) {
+      return;
+    }
 
     this.#lastPongAt = Date.now();
     this.#heartbeatTimer = this.#setInterval(() => {
-      if (this.#state !== 'connected') {return;}
+      if (this.#state !== 'connected') {
+        return;
+      }
 
       this.#lastPongAt = Date.now();
 
       try {
         this.send(heartbeat.createPing());
       } catch (cause) {
-        this.#options.onError?.(asError(cause));
+        this.#reportError(cause);
         this.#socket?.close();
 
         return;
       }
 
-      if (this.#heartbeatTimeout) {this.#clearTimeout(this.#heartbeatTimeout);}
+      if (this.#heartbeatTimeout) {
+        this.#clearTimeout(this.#heartbeatTimeout);
+      }
 
       this.#heartbeatTimeout = this.#setTimeout(() => {
         this.#heartbeatTimeout = undefined;
@@ -342,9 +504,13 @@ export class WebSocketClient<TMessage = unknown> {
   }
 
   #stopHeartbeat(): void {
-    if (this.#heartbeatTimer) {this.#clearInterval(this.#heartbeatTimer);}
+    if (this.#heartbeatTimer) {
+      this.#clearInterval(this.#heartbeatTimer);
+    }
 
-    if (this.#heartbeatTimeout) {this.#clearTimeout(this.#heartbeatTimeout);}
+    if (this.#heartbeatTimeout) {
+      this.#clearTimeout(this.#heartbeatTimeout);
+    }
 
     this.#heartbeatTimer = undefined;
     this.#heartbeatTimeout = undefined;
@@ -378,14 +544,20 @@ export class WebSocketClient<TMessage = unknown> {
     this.#reconnectTimer = this.#setTimeout(() => {
       this.#reconnectTimer = undefined;
 
-      if (this.#closed) {return;}
+      if (this.#closed) {
+        return;
+      }
 
-      void this.#open(++this.#generation);
+      void this.#open(++this.#generation).catch((cause: unknown) => {
+        this.#reportError(cause);
+      });
     }, delay);
   }
 
   #clearReconnectTimer(): void {
-    if (this.#reconnectTimer) {this.#clearTimeout(this.#reconnectTimer);}
+    if (this.#reconnectTimer) {
+      this.#clearTimeout(this.#reconnectTimer);
+    }
 
     this.#reconnectTimer = undefined;
   }
@@ -395,7 +567,9 @@ export class WebSocketClient<TMessage = unknown> {
   }
 
   #setState(state: ConnectionState): void {
-    if (this.#state === state) {return;}
+    if (this.#state === state) {
+      return;
+    }
 
     this.#state = state;
     this.#options.onStateChange?.(state);
