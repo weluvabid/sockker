@@ -12,6 +12,10 @@ Sockker provides the building blocks for ordered event processing when messages 
 
 Sockker keeps transport, sequencing, replay, and persistence as separate components. Applications compose them around their own event envelope and processing transaction.
 
+## Interactive demo
+
+Explore an out-of-order delivery scenario in the [Sockker Recovery Lab](https://weluvabid.github.io/sockker/). It uses the published `@sockker/core` package to demonstrate gap detection, replay, ordered commits, checkpoint advancement, and duplicate rejection. Run it locally with `pnpm demo` (http://127.0.0.1:4173); build it with `pnpm demo:build`.
+
 ## Install
 
 ```bash

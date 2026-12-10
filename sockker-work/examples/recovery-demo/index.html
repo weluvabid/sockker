@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#fafaf8" />
+    <meta
+      name="description"
+      content="Explore Sockker's event sequencing and recovery lifecycle in an interactive browser demo."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="https://raw.githubusercontent.com/weluvabid/me/main/favicon/favicon.svg"
+    />
+    <title>Sockker — Recovery lab</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="page-header">
+        <a class="brand" href="./" aria-label="Sockker recovery lab home">
+          <span class="brand-mark" aria-hidden="true">S</span>
+          <span>SOCKKER</span>
+          <span class="brand-divider">/</span>
+          <span class="brand-muted">RECOVERY LAB</span>
+        </a>
+        <div class="intro">
+          <p class="eyebrow">INTERACTIVE EVENT RECOVERY</p>
+          <h1>See recovery in action.</h1>
+          <p class="intro-copy">
+            Deliver events out of order, recover the missing sequence, and watch the committed
+            cursor advance. This demo runs the published <code>@sockker/core</code> package in your
+            browser.
+          </p>
+          <a
+            class="text-link"
+            href="https://github.com/weluvabid/sockker"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Explore Sockker on GitHub</a
+          >.
+        </div>
+      </header>
+
+      <section class="panel" aria-labelledby="scenario-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">SCENARIO</p>
+            <h2 id="scenario-title">A message goes missing</h2>
+          </div>
+          <span class="runtime-state" id="runtime-state" role="status">
+            <span class="state-dot"></span><span id="runtime-label">Ready</span>
+          </span>
+        </div>
+        <p class="scenario-copy">
+          The consumer has committed events 1 and 2. Event 4 arrives, but event 3 hasn't arrived
+          yet. Sockker buffers 4 and identifies the gap instead of processing events out of order.
+        </p>
+
+        <div class="sequence-grid" id="sequence-grid" aria-label="Event sequence state">
+          <div class="sequence-card committed">
+            <span class="sequence-number">01</span><span class="sequence-state">Committed</span>
+          </div>
+          <div class="sequence-card committed">
+            <span class="sequence-number">02</span><span class="sequence-state">Committed</span>
+          </div>
+          <div class="sequence-card waiting">
+            <span class="sequence-number">03</span><span class="sequence-state">Expected</span>
+          </div>
+          <div class="sequence-card waiting">
+            <span class="sequence-number">04</span><span class="sequence-state">Not received</span>
+          </div>
+        </div>
+
+        <div class="cursor-row">
+          <div>
+            <span class="meta-label">COMMITTED CURSOR</span><strong id="committed-cursor">0</strong>
+          </div>
+          <div>
+            <span class="meta-label">BUFFERED EVENTS</span><strong id="buffered-count">0</strong>
+          </div>
+          <div>
+            <span class="meta-label">MISSING RANGE</span><strong id="missing-range">—</strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel controls-panel" aria-labelledby="controls-title">
+        <div class="panel-heading compact-heading">
+          <div>
+            <p class="eyebrow">RUN THE SCENARIO</p>
+            <h2 id="controls-title">Recovery steps</h2>
+          </div>
+          <button class="button button-quiet" id="reset-button" type="button">Reset</button>
+        </div>
+        <div class="step-list">
+          <article class="step" id="step-deliver">
+            <span class="step-index">01</span>
+            <div class="step-content">
+              <h3>Deliver events 1 and 2</h3>
+              <p>Accept and commit the first two events, advancing the checkpoint.</p>
+            </div>
+            <button class="button step-button" id="deliver-button" type="button">Deliver</button>
+          </article>
+          <article class="step" id="step-gap">
+            <span class="step-index">02</span>
+            <div class="step-content">
+              <h3>Deliver event 4</h3>
+              <p>Event 4 is buffered. The sequence buffer reports that event 3 is missing.</p>
+            </div>
+            <button class="button step-button" id="gap-button" type="button" disabled>
+              Deliver 4
+            </button>
+          </article>
+          <article class="step" id="step-replay">
+            <span class="step-index">03</span>
+            <div class="step-content">
+              <h3>Replay the missing event</h3>
+              <p>The recovery coordinator requests the missing range and accepts event 3.</p>
+            </div>
+            <button class="button step-button" id="replay-button" type="button" disabled>
+              Recover
+            </button>
+          </article>
+          <article class="step" id="step-commit">
+            <span class="step-index">04</span>
+            <div class="step-content">
+              <h3>Resume ordered processing</h3>
+              <p>Commit events 3 and 4 in order, updating the checkpoint after each commit.</p>
+            </div>
+            <button class="button step-button" id="commit-button" type="button" disabled>
+              Commit
+            </button>
+          </article>
+          <article class="step" id="step-duplicate">
+            <span class="step-index">05</span>
+            <div class="step-content">
+              <h3>Receive a duplicate</h3>
+              <p>Deliver event 4 again. Sockker recognizes it as already committed.</p>
+            </div>
+            <button class="button step-button" id="duplicate-button" type="button" disabled>
+              Send duplicate
+            </button>
+          </article>
+        </div>
+        <p class="operation-error" id="operation-error" role="alert" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="trace-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">EXECUTION TRACE</p>
+            <h2 id="trace-title">What Sockker did</h2>
+          </div>
+          <span class="trace-count" id="trace-count">0 events</span>
+        </div>
+        <ol class="trace-list" id="trace-list" aria-live="polite">
+          <li class="trace-empty">Run the first step to see the event trace.</li>
+        </ol>
+      </section>
+      <footer class="page-footer">
+        <nav aria-label="Project links">
+          <a href="https://github.com/weluvabid/sockker" target="_blank" rel="noopener noreferrer"
+            >GitHub</a
+          >
+          <a
+            href="https://www.npmjs.com/package/@sockker/core"
+            target="_blank"
+            rel="noopener noreferrer"
+            >npm</a
+          >
+          <a
+            href="https://github.com/weluvabid/sockker/blob/main/docs/api.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            >API docs</a
+          >
+        </nav>
+      </footer>
+    </main>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

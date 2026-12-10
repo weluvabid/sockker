@@ -48,7 +48,9 @@
     "prepack": "pnpm build",
     "pack:check": "node ./scripts/verify-package.mjs",
     "release:check": "pnpm check && pnpm test:browser && pnpm pack:check",
-    "hooks:install": "sh ./scripts/install-hooks.sh"
+    "hooks:install": "sh ./scripts/install-hooks.sh",
+    "demo": "vite --config sockker-work/examples/recovery-demo/vite.config.ts --host 127.0.0.1",
+    "demo:build": "vite build --config sockker-work/examples/recovery-demo/vite.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.35.0",
@@ -63,7 +65,8 @@
     "typescript": "^5.9.2",
     "typescript-eslint": "^8.44.0",
     "vitest": "^3.2.4",
-    "ws": "^8.18.3"
+    "ws": "^8.18.3",
+    "vite": "7.3.8"
   },
   "keywords": [
     "event-recovery",

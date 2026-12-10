@@ -57,6 +57,12 @@ export default tseslint.config(
     },
   },
   {
+    files: ['**/examples/recovery-demo/**/*.js'],
+    languageOptions: {
+      globals: { ...globals.browser },
+    },
+  },
+  {
     files: ['**/*.ts', '**/*.mts', '**/*.cts'],
     languageOptions: {
       parserOptions: {

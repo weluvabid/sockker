@@ -22,7 +22,8 @@
     "test/**/*.ts",
     "vitest.config.ts",
     "tsup.config.ts",
-    "playwright.config.ts"
+    "playwright.config.ts",
+    "sockker-work/examples/recovery-demo/vite.config.ts"
   ],
   "exclude": ["node_modules", "dist", "coverage"]
 }
