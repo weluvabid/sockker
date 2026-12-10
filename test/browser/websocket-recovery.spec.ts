@@ -161,6 +161,55 @@ test('closes the browser connection when the inbound application queue overflows
   expect((await stats.json()).connections).toBe(1);
 });
 
+test('creates a configured IndexedDB object store in an existing database', async ({ page }) => {
+  await page.goto('/test/browser/fixture.html');
+
+  const sequence = await page.evaluate(async () => {
+    const { CheckpointManager, IndexedDBCheckpointStore } = (await import(
+      new URL('/dist/index.js', window.location.origin).href
+    )) as typeof Sockker;
+    const databaseName = `sockker-custom-store-${crypto.randomUUID()}`;
+    const existing = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(databaseName, 1);
+
+      request.addEventListener('upgradeneeded', () => {
+        request.result.createObjectStore('unrelated', { keyPath: 'id' });
+      });
+      request.addEventListener('success', () => resolve(request.result), { once: true });
+      request.addEventListener('error', () => reject(request.error), { once: true });
+    });
+
+    existing.close();
+
+    const store = new IndexedDBCheckpointStore({ databaseName, storeName: 'custom-checkpoints' });
+    const manager = new CheckpointManager(store, 'orders');
+
+    await manager.initialize();
+    await manager.commit(1);
+    store.close();
+
+    const verification = new IndexedDBCheckpointStore({
+      databaseName,
+      storeName: 'custom-checkpoints',
+    });
+    const restarted = new CheckpointManager(verification, 'orders');
+    const committed = await restarted.initialize();
+
+    verification.close();
+
+    await new Promise<void>((resolve, reject) => {
+      const deletion = indexedDB.deleteDatabase(databaseName);
+
+      deletion.addEventListener('success', () => resolve(), { once: true });
+      deletion.addEventListener('error', () => reject(deletion.error), { once: true });
+    });
+
+    return committed;
+  });
+
+  expect(sequence).toBe(1);
+});
+
 test('persists and reloads a committed cursor using browser IndexedDB', async ({ page }) => {
   await page.goto('/test/browser/fixture.html');
 

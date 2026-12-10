@@ -28,6 +28,28 @@ function asError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
 
+function validateReplayResponse<T>(value: unknown): ReplayResponse<T> {
+  if (typeof value !== 'object' || value === null) {
+    throw new RecoveryProtocolError('Replay returned an invalid response object');
+  }
+
+  const response = value as { events?: unknown; complete?: unknown };
+
+  if (!Array.isArray(response.events) || typeof response.complete !== 'boolean') {
+    throw new RecoveryProtocolError(
+      'Replay response must contain an events array and boolean complete flag',
+    );
+  }
+
+  for (const event of response.events) {
+    if (typeof event !== 'object' || event === null || !('sequence' in event)) {
+      throw new RecoveryProtocolError('Replay returned an invalid event');
+    }
+  }
+
+  return response as ReplayResponse<T>;
+}
+
 /**
  * Coordinates replay into a SequenceBuffer. It never commits events: the
  * application remains responsible for processing and committing them.
@@ -156,12 +178,14 @@ export class RecoveryCoordinator<T> {
         this.#setStatus({ state: 'recovering', range, attempt });
 
         try {
-          response = await this.#options.replay({
+          const replayResult: unknown = await this.#options.replay({
             fromSequence: range.from,
             throughSequence: range.through,
             signal,
           });
+
           this.#assertCurrent(generation, signal);
+          response = validateReplayResponse<T>(replayResult);
           break;
         } catch (cause) {
           if (signal.aborted) {
@@ -236,6 +260,11 @@ export class RecoveryCoordinator<T> {
 
   #setStatus(status: RecoveryStatus): void {
     this.#status = status;
-    this.#options.onStatusChange?.(status);
+
+    try {
+      this.#options.onStatusChange?.(status);
+    } catch {
+      // Status observers cannot interrupt recovery state transitions.
+    }
   }
 }

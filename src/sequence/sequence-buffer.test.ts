@@ -142,4 +142,16 @@ describe('SequenceBuffer', () => {
       { numRuns: 250 },
     );
   });
+
+  it('reports sequence-space exhaustion after committing the maximum safe sequence', () => {
+    const buffer = new SequenceBuffer({ initialSequence: Number.MAX_SAFE_INTEGER - 1 });
+
+    buffer.accept({ sequence: Number.MAX_SAFE_INTEGER, payload: 'last' });
+    buffer.commit(Number.MAX_SAFE_INTEGER);
+
+    expect(buffer.peekNext()).toBeUndefined();
+    expect(buffer.gap).toBeUndefined();
+    expect(buffer.missingRange(Number.MAX_SAFE_INTEGER)).toBeUndefined();
+    expect(() => buffer.nextSequence).toThrow(RangeError);
+  });
 });

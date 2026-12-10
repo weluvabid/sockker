@@ -42,6 +42,10 @@ export class SequenceBuffer<T> {
   }
 
   get nextSequence(): number {
+    if (this.#committedSequence === Number.MAX_SAFE_INTEGER) {
+      throw new RangeError('Sequence space is exhausted');
+    }
+
     return this.#committedSequence + 1;
   }
 
@@ -86,6 +90,10 @@ export class SequenceBuffer<T> {
    * The event remains buffered until commit() succeeds.
    */
   peekNext(): SequencedEvent<T> | undefined {
+    if (this.#committedSequence === Number.MAX_SAFE_INTEGER) {
+      return undefined;
+    }
+
     return this.#events.get(this.nextSequence);
   }
 
@@ -116,6 +124,10 @@ export class SequenceBuffer<T> {
    * when there are no buffered events.
    */
   get gap(): SequenceGap | undefined {
+    if (this.#committedSequence === Number.MAX_SAFE_INTEGER) {
+      return undefined;
+    }
+
     let lowest = Number.POSITIVE_INFINITY;
 
     for (const sequence of this.#events.keys()) {
@@ -139,6 +151,10 @@ export class SequenceBuffer<T> {
   missingRange(throughSequence: number): SequenceGap | undefined {
     if (!Number.isSafeInteger(throughSequence) || throughSequence < 0) {
       throw new RangeError('throughSequence must be a non-negative safe integer');
+    }
+
+    if (this.#committedSequence === Number.MAX_SAFE_INTEGER) {
+      return undefined;
     }
 
     let cursor = this.nextSequence;

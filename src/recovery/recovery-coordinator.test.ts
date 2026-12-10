@@ -100,6 +100,25 @@ describe('RecoveryCoordinator', () => {
     expect(coordinator.status.state).toBe('failed');
   });
 
+  it('rejects malformed replay response shapes as protocol errors', async () => {
+    const replay = vi.fn().mockResolvedValue({ events: null, complete: true });
+    const coordinator = new RecoveryCoordinator(new SequenceBuffer(), { replay });
+
+    await expect(coordinator.recover(1)).rejects.toBeInstanceOf(RecoveryProtocolError);
+  });
+
+  it('does not let status observer failures interrupt recovery', async () => {
+    const coordinator = new RecoveryCoordinator(new SequenceBuffer(), {
+      replay: async () => ({ events: [{ sequence: 1, payload: 'one' }], complete: true }),
+      onStatusChange: () => {
+        throw new Error('observer failed');
+      },
+    });
+
+    await expect(coordinator.recover(1)).resolves.toBeUndefined();
+    expect(coordinator.status).toEqual({ state: 'completed', throughSequence: 1 });
+  });
+
   it('rejects a replay response that claims completion with missing events', async () => {
     const replay = vi.fn().mockResolvedValue({
       events: [{ sequence: 1, payload: 'one' }],

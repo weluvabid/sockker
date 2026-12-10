@@ -3,7 +3,6 @@ import { CheckpointCorruptionError, validateSequence, validateStreamId } from '.
 
 const DEFAULT_DATABASE_NAME = 'sockker';
 const DEFAULT_STORE_NAME = 'checkpoints';
-const DATABASE_VERSION = 1;
 
 interface StoredCheckpoint {
   streamId: string;
@@ -197,45 +196,113 @@ export class IndexedDBCheckpointStore implements CheckpointStore {
       return this.#databasePromise;
     }
 
-    this.#databasePromise = new Promise((resolve, reject) => {
-      const request = this.#factory.open(this.#databaseName, DATABASE_VERSION);
+    const opening = this.#openDatabase();
 
-      request.addEventListener('upgradeneeded', () => {
-        const database = request.result;
+    this.#databasePromise = opening;
 
-        if (!database.objectStoreNames.contains(this.#storeName)) {
-          database.createObjectStore(this.#storeName, { keyPath: 'streamId' });
-        }
+    try {
+      const database = await opening;
+
+      if (this.#closed) {
+        database.close();
+        throw new Error('IndexedDBCheckpointStore is closed');
+      }
+
+      return database;
+    } catch (cause) {
+      if (this.#databasePromise === opening) {
+        this.#databasePromise = undefined;
+      }
+
+      throw cause;
+    }
+  }
+
+  async #openDatabase(): Promise<IDBDatabase> {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      if (this.#closed) {
+        throw new Error('IndexedDBCheckpointStore is closed');
+      }
+
+      const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = this.#factory.open(this.#databaseName);
+
+        request.addEventListener('upgradeneeded', (event) => {
+          if ((event as IDBVersionChangeEvent).oldVersion === 0) {
+            request.result.createObjectStore(this.#storeName, { keyPath: 'streamId' });
+          }
+        });
+        request.addEventListener('success', () => resolve(request.result), { once: true });
+        request.addEventListener(
+          'error',
+          () => reject(request.error ?? new Error('Unable to open IndexedDB database')),
+          { once: true },
+        );
       });
 
-      request.addEventListener(
-        'success',
-        () => {
-          const database = request.result;
+      if (this.#closed) {
+        database.close();
+        throw new Error('IndexedDBCheckpointStore is closed');
+      }
 
-          database.addEventListener('versionchange', () => {
-            database.close();
-            this.#databasePromise = undefined;
+      if (database.objectStoreNames.contains(this.#storeName)) {
+        this.#watchDatabase(database);
+
+        return database;
+      }
+
+      const nextVersion = database.version + 1;
+
+      database.close();
+
+      try {
+        const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
+          const request = this.#factory.open(this.#databaseName, nextVersion);
+
+          request.addEventListener('upgradeneeded', () => {
+            const upgrading = request.result;
+
+            if (!upgrading.objectStoreNames.contains(this.#storeName)) {
+              upgrading.createObjectStore(this.#storeName, { keyPath: 'streamId' });
+            }
           });
-          resolve(database);
-        },
-        { once: true },
-      );
+          request.addEventListener('success', () => resolve(request.result), { once: true });
+          request.addEventListener(
+            'error',
+            () => reject(request.error ?? new Error('Unable to upgrade IndexedDB database')),
+            { once: true },
+          );
+        });
 
-      request.addEventListener(
-        'error',
-        () => {
-          this.#databasePromise = undefined;
-          reject(request.error ?? new Error('Unable to open IndexedDB database'));
-        },
-        { once: true },
-      );
+        if (this.#closed) {
+          upgraded.close();
+          throw new Error('IndexedDBCheckpointStore is closed');
+        }
 
-      request.addEventListener('blocked', () => {
-        // Keep waiting: another tab may close its older database connection.
-      });
+        if (upgraded.objectStoreNames.contains(this.#storeName)) {
+          this.#watchDatabase(upgraded);
+
+          return upgraded;
+        }
+
+        upgraded.close();
+      } catch (cause) {
+        if (!(cause instanceof Error) || cause.name !== 'VersionError') {
+          throw cause;
+        }
+      }
+    }
+
+    throw new Error(`Unable to create IndexedDB object store: ${this.#storeName}`);
+  }
+
+  #watchDatabase(database: IDBDatabase): void {
+    database.addEventListener('versionchange', () => {
+      database.close();
+
+      if (this.#databasePromise) {
+        this.#databasePromise = undefined;
+      }
     });
-
-    return this.#databasePromise;
   }
 }

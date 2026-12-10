@@ -39,6 +39,52 @@ class FakeSocket implements WebSocketLike {
 }
 
 describe('WebSocketClient', () => {
+  it('shares concurrent connection startup', async () => {
+    const socket = new FakeSocket();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const beforeConnect = vi.fn(async () => gate);
+    const client = new WebSocketClient({
+      url: 'wss://example.test',
+      webSocketFactory: () => socket,
+      reconnect: { enabled: false },
+      beforeConnect,
+    });
+
+    const first = client.connect();
+    const second = client.connect();
+
+    expect(second).toBe(first);
+    expect(beforeConnect).not.toHaveBeenCalled();
+    release();
+    await Promise.all([first, second]);
+    expect(beforeConnect).toHaveBeenCalledTimes(1);
+    client.close();
+  });
+
+  it('isolates state observer failures from connection lifecycle', async () => {
+    const socket = new FakeSocket();
+    const errors: Error[] = [];
+    const client = new WebSocketClient({
+      url: 'wss://example.test',
+      webSocketFactory: () => socket,
+      reconnect: { enabled: false },
+      onStateChange: () => {
+        throw new Error('observer failed');
+      },
+      onError: (error) => errors.push(error),
+    });
+
+    await client.connect();
+    socket.open();
+
+    expect(client.state).toBe('connected');
+    expect(errors.some((error) => error.message === 'observer failed')).toBe(true);
+    client.close();
+  });
+
   it('connects and sends application messages', async () => {
     const socket = new FakeSocket();
     const client = new WebSocketClient({

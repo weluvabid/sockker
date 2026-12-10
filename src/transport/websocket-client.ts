@@ -7,6 +7,7 @@ import type {
   MessageQueueStats,
   SendQueueStats,
 } from './types.js';
+import { RingQueue } from './ring-queue.js';
 import {
   WebSocketClientClosedError,
   WebSocketNotConnectedError,
@@ -16,6 +17,7 @@ import {
 } from './types.js';
 
 const OPEN = 1;
+const textEncoder = new TextEncoder();
 
 function defaultFactory(url: string, protocols?: string | string[]): WebSocketLike {
   if (typeof WebSocket === 'undefined') {
@@ -79,7 +81,7 @@ interface QueuedSend {
 
 function getSendDataBytes(data: string | ArrayBufferLike | Blob | ArrayBufferView): number {
   if (typeof data === 'string') {
-    return new TextEncoder().encode(data).byteLength;
+    return textEncoder.encode(data).byteLength;
   }
 
   if (typeof Blob !== 'undefined' && data instanceof Blob) {
@@ -149,12 +151,12 @@ export class WebSocketClient<TMessage = unknown> {
   readonly #maxQueuedMessages: number;
   readonly #maxQueuedBytes: number;
   readonly #sendFlushIntervalMs: number;
-  readonly #queuedSends: QueuedSend[] = [];
+  readonly #queuedSends: RingQueue<QueuedSend>;
   #queuedSendBytes = 0;
   #sendQueueHighWaterMark = 0;
   #sendQueueOverflowCount = 0;
   #sendFlushTimer: ReturnType<typeof setTimeout> | undefined;
-  readonly #pendingMessages: Array<{ readonly message: TMessage }> = [];
+  readonly #pendingMessages: RingQueue<{ readonly message: TMessage }>;
   #drainingMessages = false;
   #activeMessages = 0;
   #queueHighWaterMark = 0;
@@ -170,6 +172,7 @@ export class WebSocketClient<TMessage = unknown> {
   #heartbeatTimeout: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
   #lastPongAt = 0;
+  #openingPromise: Promise<void> | undefined;
 
   constructor(options: WebSocketClientOptions<TMessage>) {
     this.#options = options;
@@ -180,6 +183,8 @@ export class WebSocketClient<TMessage = unknown> {
     this.#maxQueuedMessages = options.maxQueuedMessages ?? 256;
     this.#maxQueuedBytes = options.maxQueuedBytes ?? 4_194_304;
     this.#sendFlushIntervalMs = options.sendFlushIntervalMs ?? 10;
+    this.#queuedSends = new RingQueue(this.#maxQueuedMessages);
+    this.#pendingMessages = new RingQueue(this.#maxPendingMessages);
 
     for (const [name, value] of [
       ['maxBufferedAmount', this.#maxBufferedAmount],
@@ -210,17 +215,22 @@ export class WebSocketClient<TMessage = unknown> {
     return this.#socket?.bufferedAmount ?? 0;
   }
 
-  async connect(): Promise<void> {
+  connect(): Promise<void> {
     if (this.#closed) {
-      throw new WebSocketClientClosedError();
+      return Promise.reject(new WebSocketClientClosedError());
     }
 
-    if (this.#state === 'connecting' || this.#state === 'connected') {
-      return;
+    if (this.#state === 'connected') {
+      return Promise.resolve();
+    }
+
+    if (this.#openingPromise) {
+      return this.#openingPromise;
     }
 
     this.#clearReconnectTimer();
-    await this.#open(++this.#generation);
+
+    return this.#startOpen(++this.#generation);
   }
 
   send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
@@ -232,7 +242,7 @@ export class WebSocketClient<TMessage = unknown> {
       throw new WebSocketNotConnectedError();
     }
 
-    if (this.#queuedSends.length === 0 && this.#socket.bufferedAmount < this.#maxBufferedAmount) {
+    if (this.#queuedSends.empty && this.#socket.bufferedAmount < this.#maxBufferedAmount) {
       this.#socket.send(data);
 
       return;
@@ -240,10 +250,7 @@ export class WebSocketClient<TMessage = unknown> {
 
     const bytes = getSendDataBytes(data);
 
-    if (
-      this.#queuedSends.length >= this.#maxQueuedMessages ||
-      bytes > this.#maxQueuedBytes - this.#queuedSendBytes
-    ) {
+    if (this.#queuedSends.full || bytes > this.#maxQueuedBytes - this.#queuedSendBytes) {
       this.#sendQueueOverflowCount += 1;
       this.#notifySendQueueChange();
       throw new WebSocketSendQueueOverflowError(this.#maxQueuedMessages, this.#maxQueuedBytes);
@@ -251,9 +258,14 @@ export class WebSocketClient<TMessage = unknown> {
 
     const queued = snapshotSendData(data, bytes);
 
-    this.#queuedSends.push(queued);
+    if (!this.#queuedSends.push(queued)) {
+      this.#sendQueueOverflowCount += 1;
+      this.#notifySendQueueChange();
+      throw new WebSocketSendQueueOverflowError(this.#maxQueuedMessages, this.#maxQueuedBytes);
+    }
+
     this.#queuedSendBytes += queued.bytes;
-    this.#sendQueueHighWaterMark = Math.max(this.#sendQueueHighWaterMark, this.#queuedSends.length);
+    this.#sendQueueHighWaterMark = Math.max(this.#sendQueueHighWaterMark, this.#queuedSends.size);
     this.#notifySendQueueChange();
     this.#scheduleSendFlush();
   }
@@ -314,13 +326,37 @@ export class WebSocketClient<TMessage = unknown> {
     this.#stopHeartbeat();
     this.#clearSendFlushTimer();
     this.#abortQueuedSends();
-    this.#pendingMessages.length = 0;
+    this.#pendingMessages.clear();
     this.#notifyQueueChange();
     const socket = this.#socket;
 
     this.#socket = undefined;
     this.#setState('closed');
     socket?.close(code, reason);
+  }
+
+  #startOpen(generation: number): Promise<void> {
+    if (this.#openingPromise) {
+      return this.#openingPromise;
+    }
+
+    const task = Promise.resolve().then(() => this.#open(generation));
+
+    this.#openingPromise = task;
+    void task.then(
+      () => {
+        if (this.#openingPromise === task) {
+          this.#openingPromise = undefined;
+        }
+      },
+      () => {
+        if (this.#openingPromise === task) {
+          this.#openingPromise = undefined;
+        }
+      },
+    );
+
+    return task;
   }
 
   async #open(generation: number): Promise<void> {
@@ -356,6 +392,11 @@ export class WebSocketClient<TMessage = unknown> {
 
         this.#attempt = 0;
         this.#setState('connected');
+
+        if (!this.#isCurrent(socket, generation)) {
+          return;
+        }
+
         this.#restoreSubscriptions();
         this.#startHeartbeat();
         this.#flushQueuedSends();
@@ -427,7 +468,19 @@ export class WebSocketClient<TMessage = unknown> {
 
     const heartbeat = this.#options.heartbeat;
 
-    if (heartbeat?.isPong(message)) {
+    let isPong = false;
+
+    try {
+      isPong = heartbeat?.isPong(message) ?? false;
+    } catch (cause) {
+      this.#reportError(cause);
+    }
+
+    if (this.#closed) {
+      return;
+    }
+
+    if (isPong) {
       this.#lastPongAt = Date.now();
 
       if (this.#heartbeatTimeout) {
@@ -438,7 +491,7 @@ export class WebSocketClient<TMessage = unknown> {
       return;
     }
 
-    if (this.#pendingMessages.length + this.#activeMessages >= this.#maxPendingMessages) {
+    if (this.#pendingMessages.size + this.#activeMessages >= this.#maxPendingMessages) {
       this.#queueOverflowCount += 1;
       this.#notifyQueueChange();
       this.#reportError(new WebSocketQueueOverflowError(this.#maxPendingMessages));
@@ -449,8 +502,16 @@ export class WebSocketClient<TMessage = unknown> {
       return;
     }
 
-    this.#pendingMessages.push({ message });
-    this.#queueHighWaterMark = Math.max(this.#queueHighWaterMark, this.#pendingMessages.length);
+    if (!this.#pendingMessages.push({ message })) {
+      this.#queueOverflowCount += 1;
+      this.#notifyQueueChange();
+      this.#reportError(new WebSocketQueueOverflowError(this.#maxPendingMessages));
+      this.#socket?.close();
+
+      return;
+    }
+
+    this.#queueHighWaterMark = Math.max(this.#queueHighWaterMark, this.#pendingMessages.size);
     this.#notifyQueueChange();
     this.#scheduleMessageDrain();
   }
@@ -470,7 +531,7 @@ export class WebSocketClient<TMessage = unknown> {
 
   async #drainMessages(): Promise<void> {
     try {
-      while (this.#pendingMessages.length > 0 && !this.#closed) {
+      while (!this.#pendingMessages.empty && !this.#closed) {
         const entry = this.#pendingMessages.shift();
 
         if (!entry) {
@@ -483,7 +544,11 @@ export class WebSocketClient<TMessage = unknown> {
 
         try {
           try {
-            await this.#options.onMessage?.(message);
+            const result = this.#options.onMessage?.(message);
+
+            if (result && typeof result.then === 'function') {
+              await result;
+            }
           } catch (cause) {
             this.#reportError(cause);
           }
@@ -503,7 +568,11 @@ export class WebSocketClient<TMessage = unknown> {
 
             for (const subscription of [...listeners]) {
               try {
-                await subscription.listener(message);
+                const result = subscription.listener(message);
+
+                if (result && typeof result.then === 'function') {
+                  await result;
+                }
               } catch (cause) {
                 this.#reportError(cause);
               }
@@ -517,14 +586,14 @@ export class WebSocketClient<TMessage = unknown> {
     } finally {
       this.#drainingMessages = false;
 
-      if (this.#pendingMessages.length > 0 && !this.#closed) {
+      if (!this.#pendingMessages.empty && !this.#closed) {
         this.#scheduleMessageDrain();
       }
     }
   }
 
   #scheduleSendFlush(): void {
-    if (this.#sendFlushTimer !== undefined || this.#closed || this.#queuedSends.length === 0) {
+    if (this.#sendFlushTimer !== undefined || this.#closed || this.#queuedSends.empty) {
       return;
     }
 
@@ -541,8 +610,8 @@ export class WebSocketClient<TMessage = unknown> {
       return;
     }
 
-    while (this.#queuedSends.length > 0 && socket.bufferedAmount < this.#maxBufferedAmount) {
-      const queued = this.#queuedSends[0];
+    while (!this.#queuedSends.empty && socket.bufferedAmount < this.#maxBufferedAmount) {
+      const queued = this.#queuedSends.peek();
 
       if (!queued) {
         break;
@@ -562,7 +631,7 @@ export class WebSocketClient<TMessage = unknown> {
       this.#notifySendQueueChange();
     }
 
-    if (this.#queuedSends.length > 0) {
+    if (!this.#queuedSends.empty) {
       this.#scheduleSendFlush();
     }
   }
@@ -576,8 +645,14 @@ export class WebSocketClient<TMessage = unknown> {
   }
 
   #notifySendQueueChange(): void {
+    const observer = this.#options.onSendQueueChange;
+
+    if (!observer) {
+      return;
+    }
+
     const stats: SendQueueStats = {
-      pending: this.#queuedSends.length,
+      pending: this.#queuedSends.size,
       pendingBytes: this.#queuedSendBytes,
       capacityMessages: this.#maxQueuedMessages,
       capacityBytes: this.#maxQueuedBytes,
@@ -586,21 +661,21 @@ export class WebSocketClient<TMessage = unknown> {
     };
 
     try {
-      this.#options.onSendQueueChange?.(stats);
+      observer(stats);
     } catch (cause) {
       this.#reportError(cause);
     }
   }
 
   #abortQueuedSends(): void {
-    if (this.#queuedSends.length === 0) {
+    if (this.#queuedSends.empty) {
       return;
     }
 
-    const discardedMessages = this.#queuedSends.length;
+    const discardedMessages = this.#queuedSends.size;
     const discardedBytes = this.#queuedSendBytes;
 
-    this.#queuedSends.length = 0;
+    this.#queuedSends.clear();
     this.#queuedSendBytes = 0;
     this.#notifySendQueueChange();
     this.#reportError(new WebSocketSendQueueAbortedError(discardedMessages, discardedBytes));
@@ -615,17 +690,23 @@ export class WebSocketClient<TMessage = unknown> {
   }
 
   #notifyQueueChange(): void {
+    const observer = this.#options.onQueueChange;
+
+    if (!observer) {
+      return;
+    }
+
     const stats: MessageQueueStats = {
       // `pending` describes messages waiting to be dispatched. Capacity
       // enforcement separately includes the message currently in-flight.
-      pending: this.#pendingMessages.length,
+      pending: this.#pendingMessages.size,
       capacity: this.#maxPendingMessages,
       highWaterMark: this.#queueHighWaterMark,
       overflowCount: this.#queueOverflowCount,
     };
 
     try {
-      this.#options.onQueueChange?.(stats);
+      observer(stats);
     } catch (cause) {
       this.#reportError(cause);
     }
@@ -634,7 +715,11 @@ export class WebSocketClient<TMessage = unknown> {
   #restoreSubscriptions(): void {
     for (const listeners of this.#subscriptions.values()) {
       for (const subscription of listeners) {
-        this.#sendSubscribe(subscription);
+        try {
+          this.#sendSubscribe(subscription);
+        } catch (cause) {
+          this.#reportError(cause);
+        }
       }
     }
   }
@@ -713,8 +798,8 @@ export class WebSocketClient<TMessage = unknown> {
     }
 
     if (this.#attempt >= this.#reconnect.maxAttempts) {
-      this.#setState('closed');
       this.#closed = true;
+      this.#setState('closed');
 
       return;
     }
@@ -724,12 +809,40 @@ export class WebSocketClient<TMessage = unknown> {
       this.#reconnect.maxDelayMs,
       this.#reconnect.initialDelayMs * 2 ** exponent,
     );
-    const random = this.#reconnect.random();
+    let random: number;
+
+    try {
+      random = this.#reconnect.random();
+    } catch (cause) {
+      this.#reportError(cause);
+      this.#scheduleReconnectWithDelay(ceiling);
+
+      return;
+    }
+
+    if (!Number.isFinite(random)) {
+      this.#reportError(new RangeError('reconnect.random must return a finite number'));
+      this.#scheduleReconnectWithDelay(ceiling);
+
+      return;
+    }
+
     const jitter = Math.min(1, Math.max(0, random));
     const delay = ceiling * jitter;
 
+    this.#scheduleReconnectWithDelay(delay);
+  }
+
+  #scheduleReconnectWithDelay(delay: number): void {
     this.#attempt += 1;
+    const generation = this.#generation;
+
     this.#setState('backoff');
+
+    if (this.#closed || generation !== this.#generation) {
+      return;
+    }
+
     this.#reconnectTimer = this.#setTimeout(() => {
       this.#reconnectTimer = undefined;
 
@@ -737,9 +850,7 @@ export class WebSocketClient<TMessage = unknown> {
         return;
       }
 
-      void this.#open(++this.#generation).catch((cause: unknown) => {
-        this.#reportError(cause);
-      });
+      void this.#startOpen(++this.#generation).catch((cause: unknown) => this.#reportError(cause));
     }, delay);
   }
 
@@ -761,6 +872,11 @@ export class WebSocketClient<TMessage = unknown> {
     }
 
     this.#state = state;
-    this.#options.onStateChange?.(state);
+
+    try {
+      this.#options.onStateChange?.(state);
+    } catch (cause) {
+      this.#reportError(cause);
+    }
   }
 }

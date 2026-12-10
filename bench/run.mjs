@@ -56,7 +56,7 @@ async function measure(name, operations, run) {
     ...(details ?? {}),
   };
 
-  process.stdout.write(JSON.stringify(result));
+  process.stdout.write(`${JSON.stringify(result)}\n`);
 
   return result;
 }
@@ -70,7 +70,10 @@ class FakeSocket {
   onerror = null;
   onclose = null;
 
-  send() {}
+  sentCount = 0;
+  send() {
+    this.sentCount += 1;
+  }
   open() {
     this.readyState = 1;
     this.onopen?.({ type: 'open' });
@@ -103,7 +106,7 @@ async function waitFor(predicate, timeoutMs = 10_000) {
 const count = 20_000 * scale;
 
 process.stdout.write(
-  JSON.stringify({
+  `${JSON.stringify({
     benchmark: 'sockker',
     node: process.version,
     platform: process.platform,
@@ -113,7 +116,7 @@ process.stdout.write(
     warmups,
     scale,
     gcExposed: typeof globalThis.gc === 'function',
-  }),
+  })}\n`,
 );
 
 await measure('sequence/in-order-accept-peek-commit', count, () => {
@@ -180,6 +183,34 @@ await measure('transport/websocket-sequential-dispatch', count, async () => {
   }
 
   await waitFor(() => received === count);
+  client.close();
+});
+
+await measure('transport/websocket-outbound-queue-enqueue-flush', count, async () => {
+  let socket;
+  const client = new WebSocketClient({
+    url: 'ws://benchmark.invalid',
+    reconnect: { enabled: false },
+    maxBufferedAmount: 1,
+    maxQueuedMessages: count,
+    maxQueuedBytes: count,
+    webSocketFactory: () => {
+      socket = new FakeSocket();
+      socket.bufferedAmount = 1;
+
+      return socket;
+    },
+  });
+
+  await client.connect();
+  socket.open();
+
+  for (let index = 0; index < count; index += 1) {
+    client.send('x');
+  }
+
+  socket.bufferedAmount = 0;
+  await waitFor(() => socket.sentCount === count);
   client.close();
 });
 
