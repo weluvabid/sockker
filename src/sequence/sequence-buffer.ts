@@ -116,12 +116,6 @@ export class SequenceBuffer<T> {
    * when there are no buffered events.
    */
   get gap(): SequenceGap | undefined {
-    const expected = this.nextSequence;
-
-    if (this.#events.has(expected) || this.#events.size === 0) {
-      return undefined;
-    }
-
     let lowest = Number.POSITIVE_INFINITY;
 
     for (const sequence of this.#events.keys()) {
@@ -130,9 +124,45 @@ export class SequenceBuffer<T> {
       }
     }
 
+    if (lowest === Number.POSITIVE_INFINITY || lowest === this.nextSequence) {
+      return undefined;
+    }
+
+    return { from: this.nextSequence, through: lowest - 1 };
+  }
+
+  /**
+   * Finds the first missing contiguous range between the next uncommitted
+   * sequence and an inclusive upper bound. This also finds gaps after
+   * already-buffered contiguous events, which is required for partial replay.
+   */
+  missingRange(throughSequence: number): SequenceGap | undefined {
+    if (!Number.isSafeInteger(throughSequence) || throughSequence < 0) {
+      throw new RangeError('throughSequence must be a non-negative safe integer');
+    }
+
+    let cursor = this.nextSequence;
+
+    while (cursor <= throughSequence && this.#events.has(cursor)) {
+      cursor += 1;
+    }
+
+    if (cursor > throughSequence) {
+      return undefined;
+    }
+
+    const from = cursor;
+    let nextBuffered = Number.POSITIVE_INFINITY;
+
+    for (const sequence of this.#events.keys()) {
+      if (sequence > from && sequence < nextBuffered) {
+        nextBuffered = sequence;
+      }
+    }
+
     return {
-      from: expected,
-      through: lowest - 1,
+      from,
+      through: nextBuffered <= throughSequence ? nextBuffered - 1 : throughSequence,
     };
   }
 

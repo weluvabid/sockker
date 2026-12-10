@@ -43,6 +43,24 @@ describe('SequenceBuffer', () => {
     expect(buffer.gap).toEqual({ from: 2, through: 2 });
   });
 
+  it('finds missing ranges after already-buffered contiguous events', () => {
+    const buffer = new SequenceBuffer<string>();
+
+    buffer.accept({ sequence: 1, payload: 'one' });
+    buffer.accept({ sequence: 2, payload: 'two' });
+    buffer.accept({ sequence: 5, payload: 'five' });
+    buffer.accept({ sequence: 8, payload: 'eight' });
+
+    expect(buffer.missingRange(8)).toEqual({ from: 3, through: 4 });
+
+    buffer.accept({ sequence: 3, payload: 'three' });
+    buffer.accept({ sequence: 4, payload: 'four' });
+
+    expect(buffer.missingRange(8)).toEqual({ from: 6, through: 7 });
+    expect(buffer.missingRange(5)).toBeUndefined();
+    expect(() => buffer.missingRange(-1)).toThrow(RangeError);
+  });
+
   it('ignores committed and buffered duplicates', () => {
     const buffer = new SequenceBuffer<string>();
 

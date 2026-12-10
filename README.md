@@ -7,9 +7,9 @@ Lightweight event recovery for real-time applications.
 ## Current capabilities
 
 - Bounded event sequencing and reordering.
-- Duplicate detection.
-- Missing sequence range detection.
+- Duplicate detection and missing-range detection.
 - Explicit contiguous commit tracking.
+- Replay coordination with partial responses, retries and cancellation.
 
 ## Development
 
