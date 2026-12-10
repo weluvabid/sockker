@@ -1,5 +1,5 @@
 {
-  "name": "sockker",
+  "name": "@sockker/core",
   "version": "0.1.0",
   "description": "Lightweight event recovery for real-time applications",
   "license": "MIT",

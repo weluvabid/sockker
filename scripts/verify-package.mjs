@@ -73,7 +73,7 @@ try {
   ]);
 
   const esmSmoke = `
-    import * as sockker from 'sockker';
+    import * as sockker from '@sockker/core';
     const required = ['SequenceBuffer', 'RecoveryCoordinator', 'CheckpointManager', 'WebSocketClient'];
     for (const name of required) {
       if (typeof sockker[name] !== 'function') throw new Error('Missing ESM export: ' + name);
@@ -84,7 +84,7 @@ try {
   run(process.execPath, [join(temp, 'consumer.mjs')], { cwd: temp });
 
   const cjsSmoke = `
-    const sockker = require('sockker');
+    const sockker = require('@sockker/core');
     const required = ['SequenceBuffer', 'RecoveryCoordinator', 'CheckpointManager', 'WebSocketClient'];
     for (const name of required) {
       if (typeof sockker[name] !== 'function') throw new Error('Missing CommonJS export: ' + name);
@@ -95,15 +95,15 @@ try {
   run(process.execPath, [join(temp, 'consumer.cjs')], { cwd: temp });
 
   const esmTypes = `
-    import { SequenceBuffer } from 'sockker';
-    import type { SequencedEvent } from 'sockker';
+    import { SequenceBuffer } from '@sockker/core';
+    import type { SequencedEvent } from '@sockker/core';
     const buffer = new SequenceBuffer<string>();
     const event: SequencedEvent<string> = { sequence: 1, payload: 'ok' };
     buffer.accept(event);
   `;
   const cjsTypes = `
-    import sockker = require('sockker');
-    import type { SequencedEvent } from 'sockker';
+    import sockker = require('@sockker/core');
+    import type { SequencedEvent } from '@sockker/core';
     const buffer = new sockker.SequenceBuffer<string>();
     const event: SequencedEvent<string> = { sequence: 1, payload: 'ok' };
     buffer.accept(event);

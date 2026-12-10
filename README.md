@@ -15,7 +15,7 @@ Sockker keeps transport, sequencing, replay, and persistence as separate compone
 ## Install
 
 ```bash
-pnpm add sockker
+pnpm add @sockker/core
 ```
 
 Sockker is an ESM-first TypeScript package with CommonJS and TypeScript declaration exports.
@@ -25,8 +25,8 @@ Sockker is an ESM-first TypeScript package with CommonJS and TypeScript declarat
 The following example shows the core event-processing loop. The application owns event handling; the sequence buffer advances only after the handler succeeds.
 
 ```ts
-import { SequenceBuffer } from 'sockker';
-import type { SequencedEvent } from 'sockker';
+import { SequenceBuffer } from '@sockker/core';
+import type { SequencedEvent } from '@sockker/core';
 
 interface OrderUpdated {
   readonly orderId: string;
@@ -110,7 +110,7 @@ The inbound queue is bounded by `maxPendingMessages`, including the active consu
 Provide a replay function for the event source. Recovery fills gaps in the sequence buffer; the application still processes and commits each event.
 
 ```ts
-import { RecoveryCoordinator, SequenceBuffer } from 'sockker';
+import { RecoveryCoordinator, SequenceBuffer } from '@sockker/core';
 
 const events = new SequenceBuffer<OrderUpdated>({
   initialSequence: 0,
@@ -142,7 +142,7 @@ Replay responses contain an `events` array and a `complete` flag. Events may arr
 ## Persist the committed cursor
 
 ```ts
-import { CheckpointManager, IndexedDBCheckpointStore } from 'sockker';
+import { CheckpointManager, IndexedDBCheckpointStore } from '@sockker/core';
 
 const checkpoints = new CheckpointManager(new IndexedDBCheckpointStore(), 'orders:account-42');
 
@@ -157,7 +157,7 @@ Use `MemoryCheckpointStore` for in-memory operation and tests. `IndexedDBCheckpo
 ## WebSocket transport
 
 ```ts
-import { WebSocketClient } from 'sockker';
+import { WebSocketClient } from '@sockker/core';
 
 interface ServerEvent {
   readonly sequence: number;
@@ -217,7 +217,7 @@ import {
   RecoveryCoordinator,
   SequenceBuffer,
   WebSocketClient,
-} from 'sockker';
+} from '@sockker/core';
 
 interface OrderUpdated {
   readonly orderId: string;

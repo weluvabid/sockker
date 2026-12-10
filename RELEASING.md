@@ -2,9 +2,9 @@
 
 ## One-time npm setup
 
-1. Confirm the unscoped package name is available: `npm view sockker`. If it resolves to an existing package, verify ownership before proceeding.
-2. Create or claim the `sockker` package under the intended npm publisher account.
-3. In npm package settings, add a GitHub Actions Trusted Publisher with:
+1. Confirm the scoped package is available: `npm view @sockker/core`. If it resolves to an existing package, verify that it belongs to the `sockker` organisation before proceeding.
+2. Create the `@sockker/core` package under the `sockker` npm organisation. The package name is scoped; the product and GitHub repository remain named `Sockker` and `sockker`.
+3. In the `@sockker/core` package settings, add a GitHub Actions Trusted Publisher with:
    - Owner: `weluvabid`
    - Repository: `sockker`
    - Workflow filename: `release.yml`

@@ -1,6 +1,6 @@
 # Public API reference
 
-The package root (`sockker`) is the supported public entry point. The following exports are defined by `src/index.ts`.
+The package root (`@sockker/core`) is the supported public entry point. The following exports are defined by `src/index.ts`.
 
 ## Sequence
 
