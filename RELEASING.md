@@ -9,11 +9,11 @@
    - Repository: `sockker`
    - Workflow filename: `release.yml`
    - Environment: leave unset (this workflow does not declare a GitHub environment)
-   - Allowed action: enable direct `npm publish`
+   - Allowed action: keep stage-only publishing enabled; do not enable direct `npm publish`
 4. Confirm public package access. `publishConfig.access` is already set to `public`.
 5. Protect `main` and require the CI workflow to pass before merging.
 
-Trusted Publishing requires npm CLI 11.5.1 or later and Node.js 22.14.0 or later. The release workflow uses Node.js 24. npm generates provenance automatically for a successful public-repository Trusted Publishing release.
+The release workflow uses Node.js 24 and installs npm CLI `^11.15.0`, which is required for staged publishing. GitHub Actions uses OIDC Trusted Publishing to stage the package; it does not publish directly. npm generates provenance for the staged release. A maintainer reviews the staged package and approves it with 2FA before it becomes publicly available.
 
 ## Local commit gates
 
@@ -47,8 +47,11 @@ pnpm release:check
 4. Review the packed file list and inspect the generated declarations.
 5. Merge the release commit.
 6. Create and push the matching version tag, `v0.1.0`, after the release commit is on `main`.
+7. Wait for the Release workflow to stage `@sockker/core@0.1.0`.
+8. Review the staged package in npm's **Staged Packages** page (or with `npm stage list @sockker/core`, `npm stage view <stage-id>`, and `npm stage download <stage-id>`).
+9. Approve the staged package in npmjs.com or run `npm stage approve <stage-id>`. Approval requires maintainer 2FA and makes the version publicly available.
 
-The tag must match `package.json` exactly. The release workflow verifies this before publishing. Complete the first successful Trusted Publishing release within two days of creating the publisher configuration.
+The tag must match `package.json` exactly. The release workflow verifies this before staging. Complete the first successful Trusted Publishing stage operation within two days of creating the publisher configuration.
 
 ## What the release workflow does
 
@@ -58,7 +61,7 @@ The tag must match `package.json` exactly. The release workflow verifies this be
 - Packs the package into a temporary directory and verifies its contents.
 - Installs the packed tarball into a clean temporary consumer.
 - Checks ESM imports, CommonJS `require`, and both ESM and CommonJS TypeScript declarations.
-- Publishes the package with npm provenance.
+- Stages the package with npm Trusted Publishing and provenance. It does not make the version publicly available until a maintainer approves the stage with 2FA.
 
 ## Manual package inspection
 

@@ -27,10 +27,12 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
+      - name: Install npm CLI with staged publishing support
+        run: npm install --global npm@^11.15.0
       - name: Verify tag matches package version
         run: |
           node --input-type=module -e "import { readFileSync } from 'node:fs'; const { version } = JSON.parse(readFileSync('package.json', 'utf8')); if (process.env.GITHUB_REF_NAME !== \`v\${version}\`) { throw new Error('Tag does not match package version'); }"
       - run: pnpm exec playwright install --with-deps chromium firefox webkit
       - run: pnpm release:check
-      - name: Publish with npm Trusted Publishing
-        run: npm publish --provenance --access public
+      - name: Stage package with npm Trusted Publishing
+        run: npm stage publish --provenance --access public
