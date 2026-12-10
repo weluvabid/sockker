@@ -76,5 +76,13 @@
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/weluvabid/sockker.git"
+  },
+  "homepage": "https://github.com/weluvabid/sockker#readme",
+  "bugs": {
+    "url": "https://github.com/weluvabid/sockker/issues"
   }
 }

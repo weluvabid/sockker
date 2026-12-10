@@ -1,6 +1,6 @@
 # Sockker
 
-Lightweight, deterministic event recovery for real-time applications.
+Lightweight deterministic event recovery for real-time apps (ordering, gaps, replay, checkpoints).
 
 Sockker provides the building blocks for ordered event processing when messages arrive late, out of order, more than once, or after a connection interruption.
 
@@ -193,6 +193,116 @@ const unsubscribe = socket.subscribe('orders');
 
 Inbound consumers and subscription listeners are dispatched sequentially. Queue capacities are configurable, and queue metrics are available through `onQueueChange` and `onSendQueueChange`.
 
+## Runtime environments
+
+| Component                  | Browser                                        | Node.js                                         |
+| -------------------------- | ---------------------------------------------- | ----------------------------------------------- |
+| `SequenceBuffer`           | Yes                                            | Yes                                             |
+| `RecoveryCoordinator`      | Yes                                            | Yes                                             |
+| `CheckpointManager`        | Yes                                            | Yes                                             |
+| `MemoryCheckpointStore`    | Yes                                            | Yes                                             |
+| `IndexedDBCheckpointStore` | Yes, using browser IndexedDB                   | When an `IDBFactory` implementation is supplied |
+| `WebSocketClient`          | Uses the native browser `WebSocket` by default | Supply a compatible `webSocketFactory`          |
+
+The sequencing, recovery and checkpoint coordination layers are independent of the transport. `IndexedDBCheckpointStore` requires an IndexedDB implementation; `MemoryCheckpointStore` works in either runtime. `WebSocketClient` accepts an injected socket factory for Node.js and tests.
+
+## End-to-end composition
+
+This example wires the WebSocket transport, sequence buffer, replay coordinator and durable checkpoint manager. The application supplies its replay endpoint and state update operation.
+
+```ts
+import {
+  CheckpointManager,
+  IndexedDBCheckpointStore,
+  RecoveryCoordinator,
+  SequenceBuffer,
+  WebSocketClient,
+} from 'sockker';
+
+interface OrderUpdated {
+  readonly orderId: string;
+  readonly status: string;
+}
+
+interface OrderEvent {
+  readonly sequence: number;
+  readonly payload: OrderUpdated;
+}
+
+const streamId = 'orders:account-42';
+const checkpoints = new CheckpointManager(new IndexedDBCheckpointStore(), streamId);
+const initialSequence = await checkpoints.initialize();
+
+const events = new SequenceBuffer<OrderUpdated>({
+  initialSequence,
+  maxBufferedEvents: 1_024,
+});
+
+const recovery = new RecoveryCoordinator(events, {
+  replay: async ({ fromSequence, throughSequence, signal }) => {
+    const response = await fetch(
+      `/api/events?stream=${encodeURIComponent(streamId)}&from=${fromSequence}&through=${throughSequence}`,
+      { signal },
+    );
+
+    if (!response.ok) {
+      throw new Error(`Replay failed: ${response.status}`);
+    }
+
+    return response.json() as Promise<{
+      events: readonly OrderEvent[];
+      complete: boolean;
+    }>;
+  },
+});
+
+async function drainContiguousEvents(): Promise<void> {
+  while (true) {
+    const next = events.peekNext();
+    if (!next) return;
+
+    // Apply the event to the application's model or durable state.
+    await applyOrderUpdate(next.payload);
+
+    // Persist the cursor before advancing the in-memory sequence buffer.
+    await checkpoints.commit(next.sequence);
+    events.commit(next.sequence);
+  }
+}
+
+const socket = new WebSocketClient<OrderEvent>({
+  url: 'wss://api.example.com/events',
+  subscriptions: {
+    decodeMessage: (data) => JSON.parse(String(data)) as OrderEvent,
+    encodeSubscribe: (topic) => JSON.stringify({ type: 'subscribe', topic }),
+  },
+  onMessage: async (message) => {
+    const accepted = events.accept(message);
+
+    if (accepted.status === 'buffer-full') {
+      throw new Error(`Event buffer is full (capacity ${accepted.capacity})`);
+    }
+
+    const gap = events.gap;
+    if (gap) {
+      await recovery.recover(message.sequence - 1);
+    }
+
+    await drainContiguousEvents();
+  },
+  onError: (error) => console.error(error),
+});
+
+await socket.connect();
+socket.subscribe('orders');
+
+async function applyOrderUpdate(update: OrderUpdated): Promise<void> {
+  // Update application state here.
+}
+```
+
+The application owns `applyOrderUpdate` and its transaction semantics. Make application effects idempotent where a restart can cause an event to be delivered again. A successful checkpoint commit precedes `SequenceBuffer.commit`, so a new session can reconstruct its buffer from the durable cursor.
+
 ## Architecture
 
 ```text
@@ -220,6 +330,17 @@ WebSocketClient ── decoded events ──> SequenceBuffer
 ```
 
 Each component can also be used independently. See [Architecture](docs/architecture.md) and [API reference](docs/api.md).
+
+## When to use Sockker
+
+| Choose        | When                                                                                                                                                                 |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Raw WebSocket | You need a bidirectional connection and will implement sequencing, replay, deduplication and checkpointing yourself.                                                 |
+| Sockker       | You want to keep your WebSocket protocol while adding ordered event processing, gap recovery, replay coordination and durable cursors as composable building blocks. |
+| Socket.IO     | You want an opinionated client/server event framework with its own transport and event semantics.                                                                    |
+| PartySocket   | You want a higher-level WebSocket client with connection management and platform integrations.                                                                       |
+
+Sockker complements a transport; it does not replace an application protocol or a full real-time framework. It is a fit when event continuity and explicit application-controlled commits are the problem to solve.
 
 ## Development
 
