@@ -1,4 +1,7 @@
 packages:
   - .
+
+# esbuild installs its platform-specific binary during installation.
+# Keep pnpm's strict dependency build approval enabled for all other packages.
 allowBuilds:
-  esbuild: set this to true or false
+  esbuild: true

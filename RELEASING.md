@@ -2,12 +2,18 @@
 
 ## One-time npm setup
 
-1. Create the `sockker` package on npm under the intended publisher account.
-2. Configure npm Trusted Publishing for this GitHub repository and the release workflow.
-3. Confirm the package is configured for public access. `publishConfig.access` is already set to `public`.
-4. Protect the default branch and require the CI workflow to pass before merging.
+1. Confirm the unscoped package name is available: `npm view sockker`. If it resolves to an existing package, verify ownership before proceeding.
+2. Create or claim the `sockker` package under the intended npm publisher account.
+3. In npm package settings, add a GitHub Actions Trusted Publisher with:
+   - Owner: `weluvabid`
+   - Repository: `sockker`
+   - Workflow filename: `release.yml`
+   - Environment: leave unset (this workflow does not declare a GitHub environment)
+   - Allowed action: enable direct `npm publish`
+4. Confirm public package access. `publishConfig.access` is already set to `public`.
+5. Protect `main` and require the CI workflow to pass before merging.
 
-The release workflow uses npm provenance and GitHub Actions OIDC. It does not use a long-lived npm token.
+Trusted Publishing requires npm CLI 11.5.1 or later and Node.js 22.14.0 or later. The release workflow uses Node.js 24. npm generates provenance automatically for a successful public-repository Trusted Publishing release.
 
 ## Local commit gates
 
@@ -40,9 +46,9 @@ pnpm release:check
 
 4. Review the packed file list and inspect the generated declarations.
 5. Merge the release commit.
-6. Create and push the matching version tag, for example `v0.1.0`.
+6. Create and push the matching version tag, `v0.1.0`, after the release commit is on `main`.
 
-The tag must match `package.json` exactly. The release workflow verifies this before publishing.
+The tag must match `package.json` exactly. The release workflow verifies this before publishing. Complete the first successful Trusted Publishing release within two days of creating the publisher configuration.
 
 ## What the release workflow does
 
