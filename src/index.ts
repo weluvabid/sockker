@@ -32,3 +32,15 @@ export type {
   CheckpointStore,
   IndexedDBCheckpointStoreOptions,
 } from './storage/index.js';
+
+export { WebSocketClient } from './transport/index.js';
+export type {
+  ConnectionState,
+  HeartbeatOptions,
+  ReconnectOptions,
+  SubscriptionOptions,
+  WebSocketClientOptions,
+  WebSocketFactory,
+  WebSocketLike,
+} from './transport/index.js';
+export { WebSocketClientClosedError, WebSocketNotConnectedError } from './transport/index.js';

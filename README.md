@@ -7,10 +7,9 @@ Lightweight event recovery for real-time applications.
 ## Current capabilities
 
 - Bounded event sequencing and reordering.
-- Duplicate detection and missing-range detection.
-- Explicit contiguous commit tracking.
-- Replay coordination with partial responses, retries and cancellation.
-- Compare-and-set checkpoints with in-memory and IndexedDB stores.
+- Replay coordination with retries and cancellation.
+- Durable checkpoints with memory and IndexedDB adapters.
+- WebSocket lifecycle management, reconnects and subscription restoration.
 
 ## Development
 
