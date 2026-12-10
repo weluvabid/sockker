@@ -1,6 +1,6 @@
 {
   "name": "@sockker/core",
-  "version": "0.1.0",
+  "version": "0.1.0-rc.0",
   "description": "Lightweight event recovery for real-time applications",
   "license": "MIT",
   "type": "module",
@@ -52,6 +52,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.35.0",
+    "@playwright/test": "^1.56.1",
     "@types/node": "^24.3.0",
     "eslint": "^9.35.0",
     "eslint-config-prettier": "^10.1.8",
@@ -62,7 +63,6 @@
     "typescript": "^5.9.2",
     "typescript-eslint": "^8.44.0",
     "vitest": "^3.2.4",
-    "@playwright/test": "^1.56.1",
     "ws": "^8.18.3"
   },
   "keywords": [
