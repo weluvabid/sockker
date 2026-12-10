@@ -5,11 +5,14 @@ import type {
   WebSocketClientOptions,
   WebSocketLike,
   MessageQueueStats,
+  SendQueueStats,
 } from './types.js';
 import {
   WebSocketClientClosedError,
   WebSocketNotConnectedError,
   WebSocketQueueOverflowError,
+  WebSocketSendQueueAbortedError,
+  WebSocketSendQueueOverflowError,
 } from './types.js';
 
 const OPEN = 1;
@@ -69,6 +72,57 @@ function validateHeartbeat<T>(heartbeat: HeartbeatOptions<T> | undefined) {
   }
 }
 
+interface QueuedSend {
+  readonly data: string | ArrayBuffer | Blob | ArrayBufferView;
+  readonly bytes: number;
+}
+
+function getSendDataBytes(data: string | ArrayBufferLike | Blob | ArrayBufferView): number {
+  if (typeof data === 'string') {
+    return new TextEncoder().encode(data).byteLength;
+  }
+
+  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+    return data.size;
+  }
+
+  return data instanceof ArrayBuffer ||
+    (typeof SharedArrayBuffer !== 'undefined' && data instanceof SharedArrayBuffer)
+    ? data.byteLength
+    : (data as ArrayBufferView).byteLength;
+}
+
+function snapshotSendData(
+  data: string | ArrayBufferLike | Blob | ArrayBufferView,
+  bytes: number,
+): QueuedSend {
+  if (typeof data === 'string') {
+    return { data, bytes };
+  }
+
+  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+    return { data, bytes };
+  }
+
+  if (
+    data instanceof ArrayBuffer ||
+    (typeof SharedArrayBuffer !== 'undefined' && data instanceof SharedArrayBuffer)
+  ) {
+    const copy = new Uint8Array(data.byteLength);
+
+    copy.set(new Uint8Array(data));
+
+    return { data: copy, bytes };
+  }
+
+  const view = data as ArrayBufferView;
+  const copy = new Uint8Array(view.byteLength);
+
+  copy.set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+
+  return { data: copy, bytes };
+}
+
 interface Subscription {
   readonly topic: string;
   readonly payload: unknown;
@@ -91,6 +145,15 @@ export class WebSocketClient<TMessage = unknown> {
   readonly #setInterval: typeof setInterval;
   readonly #clearInterval: typeof clearInterval;
   readonly #maxPendingMessages: number;
+  readonly #maxBufferedAmount: number;
+  readonly #maxQueuedMessages: number;
+  readonly #maxQueuedBytes: number;
+  readonly #sendFlushIntervalMs: number;
+  readonly #queuedSends: QueuedSend[] = [];
+  #queuedSendBytes = 0;
+  #sendQueueHighWaterMark = 0;
+  #sendQueueOverflowCount = 0;
+  #sendFlushTimer: ReturnType<typeof setTimeout> | undefined;
   readonly #pendingMessages: Array<{ readonly message: TMessage }> = [];
   #drainingMessages = false;
   #activeMessages = 0;
@@ -113,6 +176,21 @@ export class WebSocketClient<TMessage = unknown> {
     this.#reconnect = validateReconnect(options.reconnect);
     validateHeartbeat(options.heartbeat);
     this.#maxPendingMessages = options.maxPendingMessages ?? 1_024;
+    this.#maxBufferedAmount = options.maxBufferedAmount ?? 1_048_576;
+    this.#maxQueuedMessages = options.maxQueuedMessages ?? 256;
+    this.#maxQueuedBytes = options.maxQueuedBytes ?? 4_194_304;
+    this.#sendFlushIntervalMs = options.sendFlushIntervalMs ?? 10;
+
+    for (const [name, value] of [
+      ['maxBufferedAmount', this.#maxBufferedAmount],
+      ['maxQueuedMessages', this.#maxQueuedMessages],
+      ['maxQueuedBytes', this.#maxQueuedBytes],
+      ['sendFlushIntervalMs', this.#sendFlushIntervalMs],
+    ] as const) {
+      if (!Number.isSafeInteger(value) || value <= 0) {
+        throw new RangeError(`${name} must be a positive safe integer`);
+      }
+    }
 
     if (!Number.isSafeInteger(this.#maxPendingMessages) || this.#maxPendingMessages <= 0) {
       throw new RangeError('maxPendingMessages must be a positive safe integer');
@@ -154,7 +232,30 @@ export class WebSocketClient<TMessage = unknown> {
       throw new WebSocketNotConnectedError();
     }
 
-    this.#socket.send(data);
+    if (this.#queuedSends.length === 0 && this.#socket.bufferedAmount < this.#maxBufferedAmount) {
+      this.#socket.send(data);
+
+      return;
+    }
+
+    const bytes = getSendDataBytes(data);
+
+    if (
+      this.#queuedSends.length >= this.#maxQueuedMessages ||
+      bytes > this.#maxQueuedBytes - this.#queuedSendBytes
+    ) {
+      this.#sendQueueOverflowCount += 1;
+      this.#notifySendQueueChange();
+      throw new WebSocketSendQueueOverflowError(this.#maxQueuedMessages, this.#maxQueuedBytes);
+    }
+
+    const queued = snapshotSendData(data, bytes);
+
+    this.#queuedSends.push(queued);
+    this.#queuedSendBytes += queued.bytes;
+    this.#sendQueueHighWaterMark = Math.max(this.#sendQueueHighWaterMark, this.#queuedSends.length);
+    this.#notifySendQueueChange();
+    this.#scheduleSendFlush();
   }
 
   subscribe(
@@ -211,6 +312,8 @@ export class WebSocketClient<TMessage = unknown> {
     this.#generation += 1;
     this.#clearReconnectTimer();
     this.#stopHeartbeat();
+    this.#clearSendFlushTimer();
+    this.#abortQueuedSends();
     this.#pendingMessages.length = 0;
     this.#notifyQueueChange();
     const socket = this.#socket;
@@ -255,6 +358,7 @@ export class WebSocketClient<TMessage = unknown> {
         this.#setState('connected');
         this.#restoreSubscriptions();
         this.#startHeartbeat();
+        this.#flushQueuedSends();
 
         const reconnected = this.#hasConnected;
 
@@ -289,6 +393,8 @@ export class WebSocketClient<TMessage = unknown> {
 
         this.#socket = undefined;
         this.#stopHeartbeat();
+        this.#clearSendFlushTimer();
+        this.#abortQueuedSends();
 
         if (this.#closed) {
           return;
@@ -415,6 +521,89 @@ export class WebSocketClient<TMessage = unknown> {
         this.#scheduleMessageDrain();
       }
     }
+  }
+
+  #scheduleSendFlush(): void {
+    if (this.#sendFlushTimer !== undefined || this.#closed || this.#queuedSends.length === 0) {
+      return;
+    }
+
+    this.#sendFlushTimer = this.#setTimeout(() => {
+      this.#sendFlushTimer = undefined;
+      this.#flushQueuedSends();
+    }, this.#sendFlushIntervalMs);
+  }
+
+  #flushQueuedSends(): void {
+    const socket = this.#socket;
+
+    if (!socket || socket.readyState !== OPEN || this.#closed) {
+      return;
+    }
+
+    while (this.#queuedSends.length > 0 && socket.bufferedAmount < this.#maxBufferedAmount) {
+      const queued = this.#queuedSends[0];
+
+      if (!queued) {
+        break;
+      }
+
+      try {
+        socket.send(queued.data);
+      } catch (cause) {
+        this.#reportError(cause);
+        socket.close();
+
+        return;
+      }
+
+      this.#queuedSends.shift();
+      this.#queuedSendBytes -= queued.bytes;
+      this.#notifySendQueueChange();
+    }
+
+    if (this.#queuedSends.length > 0) {
+      this.#scheduleSendFlush();
+    }
+  }
+
+  #clearSendFlushTimer(): void {
+    if (this.#sendFlushTimer !== undefined) {
+      this.#clearTimeout(this.#sendFlushTimer);
+    }
+
+    this.#sendFlushTimer = undefined;
+  }
+
+  #notifySendQueueChange(): void {
+    const stats: SendQueueStats = {
+      pending: this.#queuedSends.length,
+      pendingBytes: this.#queuedSendBytes,
+      capacityMessages: this.#maxQueuedMessages,
+      capacityBytes: this.#maxQueuedBytes,
+      highWaterMark: this.#sendQueueHighWaterMark,
+      overflowCount: this.#sendQueueOverflowCount,
+    };
+
+    try {
+      this.#options.onSendQueueChange?.(stats);
+    } catch (cause) {
+      this.#reportError(cause);
+    }
+  }
+
+  #abortQueuedSends(): void {
+    if (this.#queuedSends.length === 0) {
+      return;
+    }
+
+    const discardedMessages = this.#queuedSends.length;
+    const discardedBytes = this.#queuedSendBytes;
+
+    this.#queuedSends.length = 0;
+    this.#queuedSendBytes = 0;
+    this.#notifySendQueueChange();
+    this.#reportError(new WebSocketSendQueueAbortedError(discardedMessages, discardedBytes));
   }
 
   #reportError(cause: unknown): void {

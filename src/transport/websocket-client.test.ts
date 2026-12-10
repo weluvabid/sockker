@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { WebSocketClient } from './websocket-client.js';
-import { WebSocketQueueOverflowError } from './types.js';
+import {
+  WebSocketQueueOverflowError,
+  WebSocketSendQueueAbortedError,
+  WebSocketSendQueueOverflowError,
+} from './types.js';
 import type { WebSocketLike } from './types.js';
 
 class FakeSocket implements WebSocketLike {
@@ -193,6 +197,144 @@ describe('WebSocketClient', () => {
     expect(errors[0]).toBeInstanceOf(WebSocketQueueOverflowError);
     expect(socket.closed).toBe(true);
     release?.();
+    client.close();
+  });
+
+  it('bounds outbound buffering and flushes when the browser send buffer drains', async () => {
+    vi.useFakeTimers();
+
+    try {
+      const socket = new FakeSocket();
+
+      socket.bufferedAmount = 8;
+      const queueSnapshots: Array<{
+        pending: number;
+        pendingBytes: number;
+        overflowCount: number;
+      }> = [];
+      const client = new WebSocketClient({
+        url: 'wss://example.test',
+        webSocketFactory: () => socket,
+        reconnect: { enabled: false },
+        maxBufferedAmount: 8,
+        maxQueuedMessages: 2,
+        maxQueuedBytes: 8,
+        sendFlushIntervalMs: 5,
+        onSendQueueChange: (stats) => queueSnapshots.push(stats),
+      });
+
+      await client.connect();
+      socket.open();
+      client.send('one');
+      client.send('two');
+      expect(socket.sent).toEqual([]);
+      expect(() => client.send('three')).toThrow(WebSocketSendQueueOverflowError);
+      expect(queueSnapshots.at(-1)).toMatchObject({
+        pending: 2,
+        pendingBytes: 6,
+        overflowCount: 1,
+      });
+
+      socket.bufferedAmount = 0;
+      await vi.advanceTimersByTimeAsync(5);
+      expect(socket.sent).toEqual(['one', 'two']);
+      client.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('snapshots queued binary views before the caller can mutate them', async () => {
+    vi.useFakeTimers();
+
+    try {
+      const socket = new FakeSocket();
+
+      socket.bufferedAmount = 10;
+      const client = new WebSocketClient({
+        url: 'wss://example.test',
+        webSocketFactory: () => socket,
+        reconnect: { enabled: false },
+        maxBufferedAmount: 8,
+        sendFlushIntervalMs: 5,
+      });
+
+      await client.connect();
+      socket.open();
+      const bytes = new Uint8Array([1, 2, 3]);
+
+      client.send(bytes);
+      bytes[0] = 9;
+      socket.bufferedAmount = 0;
+      await vi.advanceTimersByTimeAsync(5);
+
+      expect(socket.sent).toEqual(['1,2,3']);
+      client.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports queued sends aborted on disconnect', async () => {
+    const socket = new FakeSocket();
+
+    socket.bufferedAmount = 10;
+    const errors: Error[] = [];
+    const client = new WebSocketClient({
+      url: 'wss://example.test',
+      webSocketFactory: () => socket,
+      reconnect: { enabled: false },
+      maxBufferedAmount: 8,
+      onError: (error) => errors.push(error),
+    });
+
+    await client.connect();
+    socket.open();
+    client.send('queued');
+    socket.readyState = 3;
+    socket.onclose?.({ type: 'close' } as CloseEvent);
+
+    expect(errors[0]).toBeInstanceOf(WebSocketSendQueueAbortedError);
+    expect((errors[0] as WebSocketSendQueueAbortedError).discardedBytes).toBe(6);
+    client.close();
+  });
+
+  it('keeps inbound processing bounded during a sustained burst', async () => {
+    const socket = new FakeSocket();
+    let release: (() => void) | undefined;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const delivered: number[] = [];
+    const client = new WebSocketClient<number>({
+      url: 'wss://example.test',
+      webSocketFactory: () => socket,
+      reconnect: { enabled: false },
+      maxPendingMessages: 10_001,
+      onMessage: async (message) => {
+        delivered.push(message);
+
+        if (message === 0) {
+          await blocked;
+        }
+      },
+    });
+
+    await client.connect();
+    socket.open();
+    socket.message(0);
+    await Promise.resolve();
+
+    for (let message = 1; message <= 10_000; message += 1) {
+      socket.message(message);
+    }
+
+    expect(delivered).toEqual([0]);
+    release?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(delivered).toHaveLength(10_001);
+    expect(delivered[0]).toBe(0);
+    expect(delivered.at(-1)).toBe(10_000);
     client.close();
   });
 

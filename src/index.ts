@@ -43,9 +43,12 @@ export type {
   WebSocketFactory,
   WebSocketLike,
   MessageQueueStats,
+  SendQueueStats,
 } from './transport/index.js';
 export {
   WebSocketClientClosedError,
   WebSocketNotConnectedError,
   WebSocketQueueOverflowError,
+  WebSocketSendQueueAbortedError,
+  WebSocketSendQueueOverflowError,
 } from './transport/index.js';

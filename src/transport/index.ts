@@ -8,9 +8,12 @@ export type {
   WebSocketFactory,
   WebSocketLike,
   MessageQueueStats,
+  SendQueueStats,
 } from './types.js';
 export {
   WebSocketClientClosedError,
   WebSocketNotConnectedError,
   WebSocketQueueOverflowError,
+  WebSocketSendQueueAbortedError,
+  WebSocketSendQueueOverflowError,
 } from './types.js';

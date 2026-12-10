@@ -37,6 +37,15 @@ export interface SubscriptionOptions<TMessage = unknown> {
   readonly matchesMessage?: (message: TMessage, topic: string) => boolean;
 }
 
+export interface SendQueueStats {
+  readonly pending: number;
+  readonly pendingBytes: number;
+  readonly capacityMessages: number;
+  readonly capacityBytes: number;
+  readonly highWaterMark: number;
+  readonly overflowCount: number;
+}
+
 export interface MessageQueueStats {
   /** Messages waiting for dispatch; excludes the currently executing message. */
   readonly pending: number;
@@ -61,8 +70,18 @@ export interface WebSocketClientOptions<TMessage = unknown> {
   readonly onConnected?: (context: { readonly reconnected: boolean }) => void | Promise<void>;
   /** Maximum decoded messages waiting for the consumer. Defaults to 1,024. */
   readonly maxPendingMessages?: number;
+  /** Socket bufferedAmount threshold before application sends are queued. Defaults to 1 MiB. */
+  readonly maxBufferedAmount?: number;
+  /** Maximum queued outbound messages. Defaults to 256. */
+  readonly maxQueuedMessages?: number;
+  /** Maximum queued outbound payload bytes. Defaults to 4 MiB. */
+  readonly maxQueuedBytes?: number;
+  /** Poll interval while waiting for the browser send buffer to drain. Defaults to 10 ms. */
+  readonly sendFlushIntervalMs?: number;
   /** Called when inbound queue occupancy or overflow counters change. */
   readonly onQueueChange?: (stats: MessageQueueStats) => void;
+  /** Called when outbound queue occupancy or overflow counters change. */
+  readonly onSendQueueChange?: (stats: SendQueueStats) => void;
   /** Consumer callbacks are awaited sequentially; slow consumers apply bounded pressure. */
   readonly onMessage?: (message: TMessage) => void | Promise<void>;
   readonly onError?: (error: Error) => void;
@@ -71,6 +90,29 @@ export interface WebSocketClientOptions<TMessage = unknown> {
   readonly clearTimeout?: typeof clearTimeout;
   readonly setInterval?: typeof setInterval;
   readonly clearInterval?: typeof clearInterval;
+}
+
+export class WebSocketSendQueueOverflowError extends Error {
+  constructor(
+    readonly maxQueuedMessages: number,
+    readonly maxQueuedBytes: number,
+  ) {
+    super(
+      `Outbound send queue capacity exceeded (${maxQueuedMessages} messages, ` +
+        `${maxQueuedBytes} bytes)`,
+    );
+    this.name = 'WebSocketSendQueueOverflowError';
+  }
+}
+
+export class WebSocketSendQueueAbortedError extends Error {
+  constructor(
+    readonly discardedMessages: number,
+    readonly discardedBytes: number,
+  ) {
+    super(`Outbound send queue aborted (${discardedMessages} messages, ${discardedBytes} bytes)`);
+    this.name = 'WebSocketSendQueueAbortedError';
+  }
 }
 
 export class WebSocketQueueOverflowError extends Error {
