@@ -19,3 +19,16 @@ export type {
   ReplayResponse,
 } from './recovery/index.js';
 export { RecoveryAbortedError, RecoveryProtocolError } from './recovery/index.js';
+
+export {
+  CheckpointManager,
+  IndexedDBCheckpointStore,
+  MemoryCheckpointStore,
+  CheckpointConflictError,
+  CheckpointCorruptionError,
+} from './storage/index.js';
+export type {
+  Checkpoint,
+  CheckpointStore,
+  IndexedDBCheckpointStoreOptions,
+} from './storage/index.js';

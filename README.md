@@ -10,6 +10,7 @@ Lightweight event recovery for real-time applications.
 - Duplicate detection and missing-range detection.
 - Explicit contiguous commit tracking.
 - Replay coordination with partial responses, retries and cancellation.
+- Compare-and-set checkpoints with in-memory and IndexedDB stores.
 
 ## Development
 
