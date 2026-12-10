@@ -252,6 +252,86 @@ describe('RecoveryCoordinator', () => {
     expect(coordinator.status).toEqual({ state: 'completed', throughSequence: 1 });
   });
 
+  it('merges out-of-order replay with live events arriving during recovery', async () => {
+    const buffer = new SequenceBuffer<string>();
+    buffer.accept({ sequence: 4, payload: 'live-four' });
+
+    let resolveSecondReplay!: (value: {
+      events: { sequence: number; payload: string }[];
+      complete: boolean;
+    }) => void;
+    const replay = vi
+      .fn()
+      .mockResolvedValueOnce({
+        events: [
+          { sequence: 2, payload: 'replay-two' },
+          { sequence: 1, payload: 'replay-one' },
+        ],
+        complete: false,
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecondReplay = resolve;
+          }),
+      );
+    const coordinator = new RecoveryCoordinator(buffer, { replay });
+    const recovery = coordinator.recover(4);
+
+    await vi.waitFor(() => expect(replay).toHaveBeenCalledTimes(2));
+    expect(replay).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ fromSequence: 3, throughSequence: 3 }),
+    );
+
+    // The live stream fills the remaining gap while the second replay is pending.
+    buffer.accept({ sequence: 3, payload: 'live-three' });
+    resolveSecondReplay({ events: [{ sequence: 3, payload: 'replay-three' }], complete: true });
+    await recovery;
+
+    expect(buffer.bufferedCount).toBe(4);
+    expect(coordinator.status).toEqual({ state: 'completed', throughSequence: 4 });
+
+    const delivered: string[] = [];
+    while (buffer.peekNext()) {
+      const next = buffer.peekNext();
+
+      if (!next) {
+        break;
+      }
+      delivered.push(next.payload);
+      buffer.commit(next.sequence);
+    }
+
+    expect(delivered).toEqual(['replay-one', 'replay-two', 'live-three', 'live-four']);
+  });
+
+  it('keeps live events accepted when recovery is aborted and a late replay arrives', async () => {
+    const buffer = new SequenceBuffer<string>();
+    buffer.accept({ sequence: 2, payload: 'two' });
+
+    let resolveReplay!: (value: {
+      events: { sequence: number; payload: string }[];
+      complete: boolean;
+    }) => void;
+    const coordinator = new RecoveryCoordinator(buffer, {
+      replay: () =>
+        new Promise((resolve) => {
+          resolveReplay = resolve;
+        }),
+    });
+    const recovery = coordinator.recover(2);
+
+    coordinator.abort();
+    buffer.accept({ sequence: 1, payload: 'live-one' });
+    resolveReplay({ events: [{ sequence: 1, payload: 'late-replay-one' }], complete: true });
+
+    await expect(recovery).rejects.toBeInstanceOf(RecoveryAbortedError);
+    expect(buffer.peekNext()).toMatchObject({ sequence: 1, payload: 'live-one' });
+    expect(buffer.bufferedCount).toBe(2);
+    expect(coordinator.status.state).toBe('aborted');
+  });
+
   it('shares an in-flight recovery promise for concurrent callers', async () => {
     let resolveReplay!: (value: {
       events: { sequence: number; payload: string }[];

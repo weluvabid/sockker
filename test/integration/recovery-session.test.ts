@@ -3,6 +3,7 @@ import { RecoveryCoordinator } from '../../src/recovery/recovery-coordinator.js'
 import { SequenceBuffer } from '../../src/sequence/sequence-buffer.js';
 import { CheckpointManager } from '../../src/storage/checkpoint-manager.js';
 import { MemoryCheckpointStore } from '../../src/storage/memory-checkpoint-store.js';
+import type { CheckpointStore } from '../../src/storage/types.js';
 import { WebSocketClient } from '../../src/transport/websocket-client.js';
 import type { SequencedEvent } from '../../src/sequence/types.js';
 import type { WebSocketLike } from '../../src/transport/types.js';
@@ -140,6 +141,70 @@ describe('recovery session integration', () => {
     const restarted = new CheckpointManager(store, 'orders');
 
     expect(await restarted.initialize()).toBe(3);
+  });
+
+  it('keeps both cursors and the next event unchanged when checkpoint persistence fails', async () => {
+    const backingStore = new MemoryCheckpointStore();
+    let failCommit = true;
+    const store: CheckpointStore = {
+      load: (streamId) => backingStore.load(streamId),
+      compareAndSet: async (streamId, expected, next) => {
+        if (failCommit) {
+          throw new Error('injected checkpoint failure');
+        }
+
+        return backingStore.compareAndSet(streamId, expected, next);
+      },
+      clear: (streamId) => backingStore.clear(streamId),
+    };
+    const checkpoints = new CheckpointManager(store, 'orders');
+    const buffer = new SequenceBuffer<EventRecord>();
+
+    await checkpoints.initialize();
+    buffer.accept({ sequence: 1, payload: { value: 'created' } });
+
+    await expect(checkpoints.commit(1)).rejects.toThrow('injected checkpoint failure');
+
+    expect(checkpoints.sequence).toBe(0);
+    expect(buffer.committedSequence).toBe(0);
+    expect(buffer.peekNext()).toMatchObject({ sequence: 1, payload: { value: 'created' } });
+    expect(await backingStore.load('orders')).toBeUndefined();
+
+    failCommit = false;
+    await checkpoints.commit(1);
+    buffer.commit(1);
+
+    expect(checkpoints.sequence).toBe(1);
+    expect(buffer.committedSequence).toBe(1);
+  });
+
+  it('recovers from a crash after durable checkpoint commit but before in-memory buffer commit', async () => {
+    const store = new MemoryCheckpointStore();
+    const checkpoints = new CheckpointManager(store, 'orders');
+    const buffer = new SequenceBuffer<EventRecord>();
+
+    await checkpoints.initialize();
+    buffer.accept({ sequence: 1, payload: { value: 'created' } });
+
+    await checkpoints.commit(1);
+    expect(() => {
+      throw new Error('simulated process interruption');
+    }).toThrow('simulated process interruption');
+
+    // The old process-local buffer has not advanced; durable state has.
+    expect(checkpoints.sequence).toBe(1);
+    expect(buffer.committedSequence).toBe(0);
+    expect(buffer.peekNext()?.sequence).toBe(1);
+
+    const restartedCheckpoints = new CheckpointManager(store, 'orders');
+    const restartedSequence = await restartedCheckpoints.initialize();
+    const restartedBuffer = new SequenceBuffer<EventRecord>({ initialSequence: restartedSequence });
+
+    expect(restartedBuffer.committedSequence).toBe(1);
+    expect(restartedBuffer.accept({ sequence: 1, payload: { value: 'duplicate' } }).status).toBe(
+      'duplicate',
+    );
+    expect(restartedBuffer.peekNext()).toBeUndefined();
   });
 
   it('does not advance the durable cursor when application processing fails', async () => {

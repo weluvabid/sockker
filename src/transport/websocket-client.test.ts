@@ -345,6 +345,87 @@ describe('WebSocketClient', () => {
     client.close();
   });
 
+  it('publishes exact queued-message counts when disconnect clears the outbound queue', async () => {
+    const socket = new FakeSocket();
+
+    socket.bufferedAmount = 10;
+    const errors: Error[] = [];
+    const queueSnapshots: Array<{ pending: number; pendingBytes: number }> = [];
+    const client = new WebSocketClient({
+      url: 'wss://example.test',
+      webSocketFactory: () => socket,
+      reconnect: { enabled: false },
+      maxBufferedAmount: 8,
+      onError: (error) => errors.push(error),
+      onSendQueueChange: (stats) =>
+        queueSnapshots.push({ pending: stats.pending, pendingBytes: stats.pendingBytes }),
+    });
+
+    await client.connect();
+    socket.open();
+    client.send('queued');
+    client.send('second');
+    socket.readyState = 3;
+    socket.onclose?.({ type: 'close' } as CloseEvent);
+
+    const aborted = errors.find(
+      (error): error is WebSocketSendQueueAbortedError =>
+        error instanceof WebSocketSendQueueAbortedError,
+    );
+    expect(aborted).toBeDefined();
+    expect(aborted?.discardedMessages).toBe(2);
+    expect(aborted?.discardedBytes).toBe(12);
+    expect(queueSnapshots.at(-1)).toEqual({ pending: 0, pendingBytes: 0 });
+    expect(
+      queueSnapshots.some((snapshot) => snapshot.pending === 2 && snapshot.pendingBytes === 12),
+    ).toBe(true);
+    client.close();
+  });
+
+  it('does not resend queued messages after reconnect', async () => {
+    vi.useFakeTimers();
+
+    try {
+      const firstSocket = new FakeSocket();
+      const secondSocket = new FakeSocket();
+      const sockets = [firstSocket, secondSocket];
+      const errors: Error[] = [];
+      const client = new WebSocketClient({
+        url: 'wss://example.test',
+        webSocketFactory: () => sockets.shift() ?? new FakeSocket(),
+        reconnect: {
+          enabled: true,
+          initialDelayMs: 5,
+          maxDelayMs: 5,
+          random: () => 0.5,
+        },
+        maxBufferedAmount: 8,
+        onError: (error) => errors.push(error),
+      });
+
+      await client.connect();
+      firstSocket.open();
+      firstSocket.bufferedAmount = 10;
+      client.send('queued');
+      firstSocket.close();
+
+      expect(
+        errors.find((error) => error instanceof WebSocketSendQueueAbortedError),
+      ).toMatchObject({
+        discardedMessages: 1,
+        discardedBytes: 6,
+      });
+
+      await vi.advanceTimersByTimeAsync(5);
+      secondSocket.open();
+
+      expect(secondSocket.sent).toEqual([]);
+      client.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps inbound processing bounded during a sustained burst', async () => {
     const socket = new FakeSocket();
     let release: (() => void) | undefined;

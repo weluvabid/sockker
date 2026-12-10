@@ -19,6 +19,12 @@ declare global {
       received: number[];
       release(): void;
     };
+    sockkerContention?: {
+      commit(): Promise<void>;
+      sequence(): number;
+      bufferSequence(): number;
+      close(): void;
+    };
   }
 }
 
@@ -256,4 +262,108 @@ test('persists and reloads a committed cursor using browser IndexedDB', async ({
     committedSequence: 1,
     bufferedCount: 0,
   });
+});
+
+test('serializes concurrent checkpoint commits from separate browser tabs', async ({ context }) => {
+  const databaseName = `sockker-contention-${randomUUID()}`;
+  const firstPage = await context.newPage();
+  const secondPage = await context.newPage();
+
+  try {
+    await Promise.all([
+      firstPage.goto('/test/browser/fixture.html'),
+      secondPage.goto('/test/browser/fixture.html'),
+    ]);
+
+    const initializeTab = async (tab: typeof firstPage): Promise<void> => {
+      await tab.evaluate(async (name) => {
+        const { CheckpointManager, IndexedDBCheckpointStore, SequenceBuffer } = (await import(
+          new URL('/dist/index.js', window.location.origin).href
+        )) as typeof Sockker;
+        const store = new IndexedDBCheckpointStore({ databaseName: name });
+        const manager = new CheckpointManager(store, 'shared-orders');
+        const buffer = new SequenceBuffer({ initialSequence: 0 });
+
+        await manager.initialize();
+        window.sockkerContention = {
+          commit: () => manager.commit(1),
+          sequence: () => manager.sequence,
+          bufferSequence: () => buffer.committedSequence,
+          close: () => store.close(),
+        };
+      }, databaseName);
+    };
+
+    await Promise.all([initializeTab(firstPage), initializeTab(secondPage)]);
+
+    const outcomes = await Promise.all(
+      [firstPage, secondPage].map((tab) =>
+        tab.evaluate(async () => {
+          try {
+            await window.sockkerContention?.commit();
+            return 'committed';
+          } catch (error) {
+            return error instanceof Error ? error.name : 'unknown';
+          }
+        }),
+      ),
+    );
+
+    expect(outcomes.filter((outcome) => outcome === 'committed')).toHaveLength(1);
+    expect(outcomes.filter((outcome) => outcome === 'CheckpointConflictError')).toHaveLength(1);
+
+    const localSequences = await Promise.all(
+      [firstPage, secondPage].map((tab) => tab.evaluate(() => window.sockkerContention?.sequence())),
+    );
+    expect(localSequences.sort()).toEqual([0, 1]);
+
+    const staleBufferSequences = await Promise.all(
+      [firstPage, secondPage].map((tab) =>
+        tab.evaluate(() => window.sockkerContention?.bufferSequence()),
+      ),
+    );
+    expect(staleBufferSequences).toEqual([0, 0]);
+
+    await Promise.all([
+      firstPage.evaluate(() => window.sockkerContention?.close()),
+      secondPage.evaluate(() => window.sockkerContention?.close()),
+    ]);
+
+    const persistedSequence = await firstPage.evaluate(async (name) => {
+      const { CheckpointManager, IndexedDBCheckpointStore } = (await import(
+        new URL('/dist/index.js', window.location.origin).href
+      )) as typeof Sockker;
+      const store = new IndexedDBCheckpointStore({ databaseName: name });
+      const manager = new CheckpointManager(store, 'shared-orders');
+      const sequence = await manager.initialize();
+
+      store.close();
+
+      return sequence;
+    }, databaseName);
+
+    expect(persistedSequence).toBe(1);
+
+    const refreshedBufferSequence = await firstPage.evaluate(async (sequence) => {
+      const { SequenceBuffer } = (await import(
+        new URL('/dist/index.js', window.location.origin).href
+      )) as typeof Sockker;
+      const buffer = new SequenceBuffer({ initialSequence: sequence });
+
+      return buffer.committedSequence;
+    }, persistedSequence);
+    expect(refreshedBufferSequence).toBe(1);
+
+    await firstPage.evaluate(
+      (name) =>
+        new Promise<void>((resolve, reject) => {
+          const deletion = indexedDB.deleteDatabase(name);
+          deletion.addEventListener('success', () => resolve(), { once: true });
+          deletion.addEventListener('error', () => reject(deletion.error), { once: true });
+        }),
+      databaseName,
+    );
+  } finally {
+    await Promise.all([firstPage.close(), secondPage.close()]);
+  }
 });
