@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'examples/recovery-demo/**'
+      - 'sockker-work/examples/recovery-demo/**'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - '.node-version'

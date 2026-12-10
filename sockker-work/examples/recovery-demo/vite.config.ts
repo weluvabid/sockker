@@ -11,7 +11,7 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
-    outDir: fileURLToPath(new URL('../../dist/recovery-demo', import.meta.url)),
+    outDir: fileURLToPath(new URL('../../../dist/recovery-demo', import.meta.url)),
     emptyOutDir: true,
   },
 });
