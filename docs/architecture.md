@@ -51,7 +51,7 @@ It owns:
 - Replay response and sequence-range validation.
 - Recovery status notifications.
 
-It does not process or commit application events. The consumer drains `peekNext()`, performs application work, and commits only after that work succeeds.
+The consumer drains `peekNext()`, performs application work, and commits each event after that work succeeds.
 
 ## Checkpoint storage
 
@@ -79,7 +79,7 @@ The checkpoint cursor records application progress. Applications should keep sid
 - Sequential consumer dispatch.
 - Bounded inbound and outbound queues.
 
-The transport does not impose an application message envelope or subscription wire format. The application supplies decoding, subscription encoders, and optional topic matching.
+The application supplies message decoding, subscription encoders, and optional topic matching.
 
 ### Queue behavior
 
@@ -100,5 +100,3 @@ A typical application composes the components as follows:
 5. Process contiguous events from `peekNext()`.
 6. Persist each successful advancement through `CheckpointManager`.
 7. Commit the same sequence in `SequenceBuffer` after the application checkpoint succeeds.
-
-The application owns the ordering between application-state persistence, checkpoint advancement, and sequence-buffer commit. This keeps Sockker independent of the application's database and transaction model.

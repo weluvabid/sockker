@@ -2,7 +2,7 @@
 
 Lightweight deterministic event recovery for real-time apps (ordering, gaps, replay, checkpoints).
 
-Sockker provides the building blocks for ordered event processing when messages arrive late, out of order, more than once, or after a connection interruption.
+Sockker supplies the primitives for ordered event processing across late, out-of-order, duplicate, or reconnect-delayed messages.
 
 - **SequenceBuffer** — bounded event ordering, duplicate detection, gap discovery, and explicit contiguous commits.
 - **RecoveryCoordinator** — replay orchestration, partial-range recovery, retries, cancellation, and protocol validation.
@@ -25,8 +25,6 @@ pnpm add @sockker/core
 Sockker is an ESM-first TypeScript package with CommonJS and TypeScript declaration exports.
 
 ## Quick start
-
-The following example shows the core event-processing loop. The application owns event handling; the sequence buffer advances only after the handler succeeds.
 
 ```ts
 import { SequenceBuffer } from '@sockker/core';
@@ -68,7 +66,7 @@ async function applyOrderUpdate(update: OrderUpdated): Promise<void> {
 
 ## Batch UI updates
 
-`WebSocketClient` dispatches messages sequentially and awaits asynchronous consumers. Keep per-event processing focused on accepting, applying and committing the event. Coalesce expensive presentation work separately instead of awaiting a full UI render for every message.
+`WebSocketClient` dispatches messages sequentially and awaits asynchronous consumers. Keep per-event processing focused on accepting, applying, and committing the event. Coalesces expensive presentation work separately instead of awaiting a full UI render per message.
 
 ```ts
 let renderScheduled = false;
@@ -105,7 +103,7 @@ function receive(event: SequencedEvent<OrderUpdated>): void {
 }
 ```
 
-`applyOrderUpdateToModel` updates the application's in-memory model; `renderOrders` performs the batched presentation update. The sequence cursor advances only after the model update succeeds. For asynchronous persistence, use an application-owned bounded batcher and advance checkpoints only after the corresponding durable operation succeeds.
+The sequence cursor advances after the model update succeeds. For asynchronous persistence, use an application-owned bounded batcher and advance checkpoints only after the corresponding durable operation succeeds.
 
 The inbound queue is bounded by `maxPendingMessages`, including the active consumer. Keep consumer work bounded and avoid creating an unbounded application-side queue. Queue metrics are available through `onQueueChange`.
 
@@ -195,7 +193,7 @@ const unsubscribe = socket.subscribe('orders');
 
 `WebSocketClient` uses the browser WebSocket API by default. Supply `webSocketFactory` to inject another compatible implementation or a deterministic test socket.
 
-Inbound consumers and subscription listeners are dispatched sequentially. Queue capacities are configurable, and queue metrics are available through `onQueueChange` and `onSendQueueChange`.
+Inbound consumers and subscription listeners are dispatched sequentially. Queue capacities are configurable, exposing metrics via `onQueueChange` and `onSendQueueChange`.
 
 ## Runtime environments
 
@@ -208,11 +206,9 @@ Inbound consumers and subscription listeners are dispatched sequentially. Queue 
 | `IndexedDBCheckpointStore` | Yes, using browser IndexedDB                   | When an `IDBFactory` implementation is supplied |
 | `WebSocketClient`          | Uses the native browser `WebSocket` by default | Supply a compatible `webSocketFactory`          |
 
-The sequencing, recovery and checkpoint coordination layers are independent of the transport. `IndexedDBCheckpointStore` requires an IndexedDB implementation; `MemoryCheckpointStore` works in either runtime. `WebSocketClient` accepts an injected socket factory for Node.js and tests.
-
 ## End-to-end composition
 
-This example wires the WebSocket transport, sequence buffer, replay coordinator and durable checkpoint manager. The application supplies its replay endpoint and state update operation.
+This example wires the WebSocket transport, sequence buffer, replay coordinator, and durable checkpoint manager. The application supplies its replay endpoint and state update operation.
 
 ```ts
 import {
@@ -305,7 +301,7 @@ async function applyOrderUpdate(update: OrderUpdated): Promise<void> {
 }
 ```
 
-The application owns `applyOrderUpdate` and its transaction semantics. Make application effects idempotent where a restart can cause an event to be delivered again. A successful checkpoint commit precedes `SequenceBuffer.commit`, so a new session can reconstruct its buffer from the durable cursor.
+The application owns `applyOrderUpdate` and its transaction semantics. Make application effects idempotent where a restart can cause an event to be delivered again. Checkpoint commits succeed before `SequenceBuffer.commit`, letting new sessions reconstruct their buffer from the durable cursor.
 
 ## Architecture
 
@@ -333,7 +329,7 @@ WebSocketClient ── decoded events ──> SequenceBuffer
                                     CheckpointStore
 ```
 
-Each component can also be used independently. See [Architecture](docs/architecture.md) and [API reference](docs/api.md).
+Components are decoupled and usable independently. See [Architecture](docs/architecture.md) and [API reference](docs/api.md).
 
 ## When to use Sockker
 
@@ -343,8 +339,6 @@ Each component can also be used independently. See [Architecture](docs/architect
 | Sockker       | You want to keep your WebSocket protocol while adding ordered event processing, gap recovery, replay coordination and durable cursors as composable building blocks. |
 | Socket.IO     | You want an opinionated client/server event framework with its own transport and event semantics.                                                                    |
 | PartySocket   | You want a higher-level WebSocket client with connection management and platform integrations.                                                                       |
-
-Sockker complements a transport; it does not replace an application protocol or a full real-time framework. It is a fit when event continuity and explicit application-controlled commits are the problem to solve.
 
 ## Development
 
@@ -356,9 +350,9 @@ pnpm release:check
 pnpm bench
 ```
 
-The installed Git pre-commit hook runs `pnpm release:check`, covering unit tests, type checking, lint, formatting, the Chromium/Firefox/WebKit browser suite, and packed-package verification. Commits are blocked when any check fails. The commit-msg hook enforces Conventional Commits.
+The pre-commit hook runs `pnpm release:check` (tests, type checking, lint, formatting, browser tests, and package verification). The commit-msg hook enforces Conventional Commits.
 
-Hooks are local Git configuration; install them once per clone with `pnpm hooks:install`.
+Hooks are a local Git configuration; install them once per clone with `pnpm hooks:install`.
 
 ## Browser integration tests
 

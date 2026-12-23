@@ -1,6 +1,6 @@
 # Public API reference
 
-The package root (`@sockker/core`) is the supported public entry point. The following exports are defined by `src/index.ts`.
+The package root (`@sockker/core`) is the supported public entry point. `src/index.ts` defines the following exports.
 
 ## Sequence
 
@@ -144,4 +144,4 @@ Transport errors:
 
 ## Export policy
 
-The package root is the public import surface. Internal implementation details such as `RingQueue` are not exported. New public symbols should be added through `src/index.ts` and covered by API tests.
+The package root is the public import surface. Add public symbols through `src/index.ts` and cover them with API tests.

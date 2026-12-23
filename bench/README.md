@@ -66,8 +66,6 @@ NODE_OPTIONS=--expose-gc pnpm bench
 | WebSocket outbound queue | `9.402, 10.002, 10.017, 9.988, 9.986` |
 | Inbound overflow burst   | `0.176, 0.133, 0.099, 0.102, 0.078`   |
 
-The inbound overflow workload also recorded a capacity of `256`, maximum waiting count of `255`, one active message at the capacity boundary, one overflow, and a heap delta of `45,592` bytes.
+The inbound overflow workload also recorded a capacity of `256`, a maximum waiting count of `255`, one active message at the capacity boundary, one overflow, and a heap delta of `45,592` bytes.
 
-The benchmark runner emits the complete measurements as newline-delimited JSON so runs can be retained and compared.
-
-Measured on a Mac Studio M4 Max.
+The benchmark runner outputs full measurements as newline-delimited JSON for retention and comparison.

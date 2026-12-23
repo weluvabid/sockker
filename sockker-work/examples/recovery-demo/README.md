@@ -27,8 +27,6 @@ The static site is generated in `dist/recovery-demo`. The build uses relative as
 
 The demo exercises the real `SequenceBuffer`, `RecoveryCoordinator`, `CheckpointManager`, and `MemoryCheckpointStore` APIs. Its replay source and checkpoint store are deterministic in-browser fixtures; it does not establish a live WebSocket connection or contact a replay backend.
 
-The typography and visual tokens match the ArrayForge browser benchmark page. Atkinson Hyperlegible font files are loaded from the ArrayForge repository and remain subject to the [font license](https://github.com/weluvabid/arrayforge/blob/main/benchmarks/browser/fonts/LICENSE.txt).
-
 ## GitHub Pages
 
 The `Deploy recovery demo to GitHub Pages` workflow builds this Vite app and deploys `dist/recovery-demo` to GitHub Pages on pushes to `main` that affect the demo or its build configuration. Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions** for the first deployment.
