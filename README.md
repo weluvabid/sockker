@@ -66,7 +66,7 @@ async function applyOrderUpdate(update: OrderUpdated): Promise<void> {
 
 ## Batch UI updates
 
-`WebSocketClient` dispatches messages sequentially and awaits asynchronous consumers. Keep per-event processing focused on accepting, applying, and committing the event. Coalesces expensive presentation work separately instead of awaiting a full UI render per message.
+`WebSocketClient` dispatches messages sequentially and awaits asynchronous consumers. Keep per-event work focused on accepting, applying, and committing events; batch presentation updates separately.
 
 ```ts
 let renderScheduled = false;
@@ -208,7 +208,7 @@ Inbound consumers and subscription listeners are dispatched sequentially. Queue 
 
 ## End-to-end composition
 
-This example wires the WebSocket transport, sequence buffer, replay coordinator, and durable checkpoint manager. The application supplies its replay endpoint and state update operation.
+This example wires the WebSocket transport, sequence buffer, replay coordinator, and durable checkpoint manager. The application supplies the replay endpoint and state update operation.
 
 ```ts
 import {
@@ -349,10 +349,6 @@ pnpm hooks:install
 pnpm release:check
 pnpm bench
 ```
-
-The pre-commit hook runs `pnpm release:check` (tests, type checking, lint, formatting, browser tests, and package verification). The commit-msg hook enforces Conventional Commits.
-
-Hooks are a local Git configuration; install them once per clone with `pnpm hooks:install`.
 
 ## Browser integration tests
 

@@ -25,8 +25,8 @@ The static site is generated in `dist/recovery-demo`. The build uses relative as
 
 ## Scope
 
-The demo exercises the real `SequenceBuffer`, `RecoveryCoordinator`, `CheckpointManager`, and `MemoryCheckpointStore` APIs. Its replay source and checkpoint store are deterministic in-browser fixtures; it does not establish a live WebSocket connection or contact a replay backend.
+The demo exercises the real `SequenceBuffer`, `RecoveryCoordinator`, `CheckpointManager`, and `MemoryCheckpointStore` APIs with deterministic in-browser replay and checkpoint fixtures.
 
 ## GitHub Pages
 
-The `Deploy recovery demo to GitHub Pages` workflow builds this Vite app and deploys `dist/recovery-demo` to GitHub Pages on pushes to `main` that affect the demo or its build configuration. Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions** for the first deployment.
+Builds the Vite app and deploys `dist/recovery-demo` to GitHub Pages on `main` pushes matching `demo/build` config paths. Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions** for the first deployment.

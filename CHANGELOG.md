@@ -14,7 +14,7 @@ All notable changes to Sockker are documented here.
 - Browser integration coverage across Chromium, Firefox, and WebKit.
 - Cross-tab IndexedDB contention and recovery edge-case tests.
 - Benchmark harness covering sequence processing, checkpoint commits, transport dispatch, outbound queueing, and bounded inbound overflow.
-- Architecture, API, runtime compatibility, batching, and release documentation.
+- Architecture, API, runtime compatibility, and batching documentation.
 - Package verification for ESM, CommonJS, and TypeScript consumers.
 
 ### Performance
